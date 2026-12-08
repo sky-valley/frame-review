@@ -46,6 +46,6 @@ Hosted review links are public. Signed-in teammates can post notes, note authors
 
 ## Contribute
 
-Run `uv run --locked python -m unittest discover -s tests` before opening a pull request. To report a bug, include the steps, your browser, and a small example you can share publicly. The sample animation is a good starting point for reproductions.
+See [Contributing](CONTRIBUTING.md) for local checks and how to open a pull request. The sample animation is a good starting point for bug reports.
 
 [MIT License](LICENSE)
