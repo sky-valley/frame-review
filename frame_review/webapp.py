@@ -153,10 +153,10 @@ def connect_agent(request):
     claude_login = ""
     codex_login = ""
     if ORIGIN:
-        browser_connector = """<p><strong>Claude web or desktop.</strong> Go to <strong>Customize → Connectors → Add custom connector</strong>. Paste the URL, choose <strong>OAuth</strong> and <strong>Claude’s published identity</strong> if asked, then select <strong>Connect</strong> and sign in with your work Google account.</p>
+        browser_connector = """<p><strong>Claude web or desktop.</strong> Go to <strong>Customize → Connectors → Add custom connector</strong>. Paste the URL, choose <strong>OAuth</strong> and <strong>Claude’s published identity</strong> if asked, then select <strong>Connect</strong> and sign in with Google.</p>
 <p>On Claude Team, a workspace owner adds the connector once. Teammates select <strong>Connect</strong> to sign in.</p>"""
         claude_login = "\nclaude mcp login frame-review"
-        codex_login = " Select <strong>Authenticate</strong> and sign in with your work Google account."
+        codex_login = " Select <strong>Authenticate</strong> and sign in with Google."
     return index_page("Connect your agent", f"""
 <ol>
 <li><h2>Connect once</h2>

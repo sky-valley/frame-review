@@ -13,8 +13,11 @@ from .storage import RequestError
 ORIGIN = os.environ.get("FRAME_REVIEW_ORIGIN", "").rstrip("/")
 CLIENT_ID = os.environ.get("FRAME_REVIEW_GOOGLE_CLIENT_ID")
 CLIENT_SECRET = os.environ.get("FRAME_REVIEW_GOOGLE_CLIENT_SECRET")
+MCP_CLIENT_ID = os.environ.get("FRAME_REVIEW_MCP_GOOGLE_CLIENT_ID")
+MCP_CLIENT_SECRET = os.environ.get("FRAME_REVIEW_MCP_GOOGLE_CLIENT_SECRET")
 SESSION_KEY = os.environ.get("FRAME_REVIEW_SESSION_KEY")
 WORKSPACE = os.environ.get("FRAME_REVIEW_GOOGLE_DOMAIN", "").strip().lower()
+GOOGLE_AUTHORIZE_PARAMS = {"hd": WORKSPACE} if WORKSPACE else {}
 BROWSER_CALLBACK = "/sign-in/google/callback"
 MCP_CALLBACK = "/auth/callback"
 
@@ -25,8 +28,10 @@ if ORIGIN:
     if (parsed.scheme != "https" or not parsed.hostname or parsed.path or parsed.query
             or parsed.fragment or parsed.username or parsed.password):
         raise RuntimeError("Set FRAME_REVIEW_ORIGIN to the public HTTPS origin.")
-    if not all((CLIENT_ID, CLIENT_SECRET, SESSION_KEY, WORKSPACE)):
-        raise RuntimeError("Hosted Frame Review requires its Google OAuth client, Workspace domain, and session key.")
+    if not all((CLIENT_ID, CLIENT_SECRET, SESSION_KEY)):
+        raise RuntimeError("Hosted Frame Review requires its Google OAuth client and session key.")
+    if bool(MCP_CLIENT_ID) != bool(MCP_CLIENT_SECRET):
+        raise RuntimeError("Set both the MCP Google OAuth client ID and client secret.")
     oauth = OAuth()
     browser_google = oauth.register(
         "google", client_id=CLIENT_ID, client_secret=CLIENT_SECRET,
@@ -34,17 +39,19 @@ if ORIGIN:
         client_kwargs={"scope": "openid email", "code_challenge_method": "S256"},
     )
     mcp_provider = GoogleProvider(
-        client_id=CLIENT_ID, client_secret=CLIENT_SECRET, base_url=ORIGIN,
+        client_id=MCP_CLIENT_ID or CLIENT_ID, client_secret=MCP_CLIENT_SECRET or CLIENT_SECRET, base_url=ORIGIN,
         redirect_path=MCP_CALLBACK, required_scopes=["openid", "https://www.googleapis.com/auth/userinfo.email"],
         require_authorization_consent="remember", cache_ttl_seconds=60,
-        extra_authorize_params={"hd": WORKSPACE},
+        extra_authorize_params=GOOGLE_AUTHORIZE_PARAMS,
     )
 
 
 def verified_identity(sub, email, verified, domain):
-    if (not isinstance(sub, str) or not sub or not isinstance(email, str)
-            or not email.lower().endswith(f"@{WORKSPACE}") or (verified is not True and verified != "true")
-            or not isinstance(domain, str) or domain.lower() != WORKSPACE):
+    if (not isinstance(sub, str) or not sub or not isinstance(email, str) or not email
+            or (verified is not True and verified != "true")):
+        raise RequestError(403, "Sign in with a verified Google account.")
+    if WORKSPACE and (not email.lower().endswith(f"@{WORKSPACE}")
+                      or not isinstance(domain, str) or domain.lower() != WORKSPACE):
         raise RequestError(403, f"Sign in with your {WORKSPACE} Google account.")
     return sub
 
@@ -72,7 +79,7 @@ def browser_actor(request, *, required=False):
 async def browser_sign_in(request):
     if browser_google is None:
         return RedirectResponse("/bits")
-    return await browser_google.authorize_redirect(request, ORIGIN + BROWSER_CALLBACK, hd=WORKSPACE)
+    return await browser_google.authorize_redirect(request, ORIGIN + BROWSER_CALLBACK, **GOOGLE_AUTHORIZE_PARAMS)
 
 
 async def browser_callback(request):

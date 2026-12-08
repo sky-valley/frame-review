@@ -32,17 +32,21 @@ A draft is an HTML document that defines `window.renderReviewFrame(seconds)`. It
 
 Build with `docker build -t frame-review .`. Mount a persistent directory at `/data` and publish port `8080` behind HTTPS. Keep the database, revision assets, and encrypted OAuth state together when making backups.
 
-Create a Google OAuth web application and register the deployment's `/auth/callback` and `/sign-in/google/callback` URLs. Configure the following environment variables in your deployment's secret store or private environment file.
+Create a Google OAuth web client for the browser and register the deployment's `/sign-in/google/callback` URL. Create an agentic web client for MCP and register `/auth/callback`. Set the Google Auth Platform audience to External to accept users outside your organization. Configure the following environment variables in your deployment's secret store or private environment file.
 
 | Variable | Value |
 | --- | --- |
 | `FRAME_REVIEW_ORIGIN` | Your public HTTPS origin |
-| `FRAME_REVIEW_GOOGLE_CLIENT_ID` | Google OAuth client ID |
-| `FRAME_REVIEW_GOOGLE_CLIENT_SECRET` | Google OAuth client secret |
-| `FRAME_REVIEW_GOOGLE_DOMAIN` | Google Workspace domain allowed to sign in |
+| `FRAME_REVIEW_GOOGLE_CLIENT_ID` | Browser Google OAuth client ID |
+| `FRAME_REVIEW_GOOGLE_CLIENT_SECRET` | Browser Google OAuth client secret |
+| `FRAME_REVIEW_MCP_GOOGLE_CLIENT_ID` | MCP Google OAuth client ID |
+| `FRAME_REVIEW_MCP_GOOGLE_CLIENT_SECRET` | MCP Google OAuth client secret |
+| `FRAME_REVIEW_GOOGLE_DOMAIN` | Optional Google Workspace domain restriction. Omit to accept any verified Google account. |
 | `FRAME_REVIEW_SESSION_KEY` | A long random value for signing browser sessions |
 
-Hosted review links are public. Signed-in teammates can post notes, note authors can edit their notes, and bit owners can publish revisions.
+Existing deployments that share an OAuth client can leave both MCP variables unset and keep both callbacks on that client.
+
+Hosted review links are public. Signed-in users can post notes, note authors can edit their notes, and bit owners can publish revisions.
 
 ## Contribute
 
