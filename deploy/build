@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+
+revision=$(git rev-parse --verify HEAD)
+mkdir -p build
+image_file=$(mktemp)
+trap 'rm -f "$image_file"' EXIT
+
+docker build --iidfile "$image_file" --label "org.opencontainers.image.revision=$revision" \
+  --tag "frame-review:$revision" .
+image=$(cat "$image_file")
+case "$image" in
+    sha256:*) ;;
+    *) printf 'Docker did not return an image ID.\n' >&2; exit 1 ;;
+esac
+
+{
+    printf '#!/bin/sh\nimage=%s\n' "$image"
+    cat <<'RUN'
+set -eu
+: "${FRAME_REVIEW_DATA_DIR:?Set the host path for the review data directory}"
+exec docker run --rm --init --name frame-review-managed --user "$(id -u):$(id -g)" \
+    --publish "${FRAME_REVIEW_HOST_PORT:-8080}:8080" \
+    --mount "type=bind,source=$FRAME_REVIEW_DATA_DIR,target=/data" \
+    --env FRAME_REVIEW_ORIGIN --env FRAME_REVIEW_GOOGLE_CLIENT_ID \
+    --env FRAME_REVIEW_GOOGLE_CLIENT_SECRET --env FRAME_REVIEW_GOOGLE_DOMAIN \
+    --env FRAME_REVIEW_SESSION_KEY --env FRAME_REVIEW_DEFAULT_PROJECT "$image"
+RUN
+} > build/start-frame-review
+chmod 755 build/start-frame-review

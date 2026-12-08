@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!frame_review/
+!frame_review/**
+!tests/
+!tests/**
+**/__pycache__/

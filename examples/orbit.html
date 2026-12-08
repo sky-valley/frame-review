@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orbit</title>
+<style>
+  body { display: grid; place-items: center; height: 100dvh; margin: 0; background: #12213c; }
+  svg { width: min(88vw, 80vh); height: auto; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 300 300" role="img" aria-label="A small moon orbiting a planet">
+  <circle cx="150" cy="150" r="103" fill="none" stroke="#526d99" stroke-dasharray="4 7"/>
+  <circle cx="150" cy="150" r="49" fill="#529ce4"/>
+  <circle id="moon" cx="150" cy="47" r="14" fill="#ffe2a3"/>
+</svg>
+<script>
+  const moon = document.getElementById('moon');
+  window.renderReviewFrame = seconds => {
+    const angle = seconds * Math.PI / 3;
+    moon.setAttribute('cx', 150 + Math.sin(angle) * 103);
+    moon.setAttribute('cy', 150 - Math.cos(angle) * 103);
+  };
+  window.renderReviewFrame(0);
+</script>
+</body>
+</html>

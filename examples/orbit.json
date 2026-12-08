@@ -1,0 +1,5 @@
+{
+  "fps": 30,
+  "duration": 180,
+  "chapters": [{"frame": 0, "title": "Launch"}, {"frame": 90, "title": "Halfway"}]
+}

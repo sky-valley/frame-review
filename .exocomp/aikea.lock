@@ -1,0 +1,45 @@
+schema_version = 1
+
+[provenance]
+source = "hand"
+manual = "aikea.md"
+
+[service]
+name = "frame-review"
+
+[source]
+repo = "sky-valley/frame-review"
+ref = "main"
+
+[[req]]
+id = "art.launcher"
+assert = "the container launcher is executable"
+verify = {kind = "file_exec", path = "build/start-frame-review"}
+
+[[build]]
+id = "build.container"
+run = ["./deploy/build"]
+produces = ["art.launcher"]
+
+[[target]]
+id = "run.review"
+kind = "service"
+unit = "frame-review.service"
+artifact = "art.launcher"
+policy = "enabled-active"
+restart = "always"
+restart_sec = "3s"
+
+[target.environment_defaults]
+FRAME_REVIEW_HOST_PORT = "8080"
+FRAME_REVIEW_HEALTH_HOST = "localhost"
+
+[target.systemd]
+after = ["docker.service", "network-online.target"]
+requires = ["docker.service"]
+wants = ["network-online.target"]
+
+[target.systemd.service]
+ExecStartPost = '/usr/bin/curl -fsS --retry 10 --retry-all-errors --retry-delay 1 -H "Host: ${FRAME_REVIEW_HEALTH_HOST}" http://127.0.0.1:${FRAME_REVIEW_HOST_PORT}/healthz'
+TimeoutStartSec = "45s"
+TimeoutStopSec = "20s"

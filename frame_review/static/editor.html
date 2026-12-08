@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111a25">
+<title>Frame Review · <!-- project title --></title>
+<style>
+/* @styles */
+</style>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-brand" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7.5 5v14M16.5 5v14M4 9h3.5M4 15h3.5M16.5 9H20M16.5 15H20"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path class="filled" d="M8 5.6v12.8a.8.8 0 0 0 1.2.7l10-6.4a.8.8 0 0 0 0-1.4l-10-6.4a.8.8 0 0 0-1.2.7Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path class="filled" d="M7 5h3.5v14H7zm6.5 0H17v14h-3.5z"/></symbol>
+  <symbol id="i-start" viewBox="0 0 24 24"><path d="M5 6v12m13-12-9 6 9 6z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 6v12m10-11-7 5 7 5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 6v12M8 7l7 5-7 5"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M19 10c0 5-7 9.5-7 9.5S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></symbol>
+  <symbol id="i-live" viewBox="0 0 24 24"><path d="M16 4h4v4m0-4-5 5M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5c-1 0-2-.18-2.85-.55L4.5 20l1.5-4.5a7.5 7.5 0 1 1 14-4Z"/><path d="M9 11.5h7m-7 3h4"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14.4 6.6 3 3M5 19l3.8-.7L19 8.1a1.4 1.4 0 0 0 0-2l-1.1-1.1a1.4 1.4 0 0 0-2 0L5.7 15.2 5 19Z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14m-12 0 1 12h8l1-12m-7 0V5h4v2m-4 3v5m4-5v5"/></symbol>
+</svg>
+<div class="workbench">
+  <header class="masthead">
+    <a class="identity" href="/bits"><div class="brand-icon"><svg class="icon"><use href="#i-brand"/></svg></div><span>Frame Review</span></a>
+    <div class="project"><h1><!-- project title --></h1><select id="version-picker" class="revision" aria-label="Review version"><option>@revision</option></select></div>
+    <button type="button" id="open-live" class="button quiet" title="Play the original interactive build"><svg class="icon"><use href="#i-live"/></svg><span>Try interactions</span></button>
+  </header>
+
+  <main class="workspace">
+    <section class="preview" aria-label="Animation preview">
+      <div class="preview-bar">
+        <div class="preview-label"><span class="indicator"></span><h2>Preview</h2><span id="current-shot">Opening</span></div>
+        <span class="format-label">2:3</span>
+      </div>
+      <div class="theater" id="theater">
+        <div class="stage" id="stage">
+          <iframe id="preview-frame" title="Animation frame" sandbox="allow-scripts" tabindex="-1" inert></iframe>
+          <div class="stage-overlay" id="stage-overlay">
+            <button id="placement" type="button" hidden aria-label="Place note pin. Press Enter to place a pin in the center."></button>
+            <div id="canvas-pins"></div>
+          </div>
+          <div class="preview-error" id="preview-error" hidden>Couldn’t load the animation. Reload this page to try again.</div>
+        </div>
+      </div>
+      <div class="preview-footer">
+        <span id="canvas-hint">Space to play · ← → to step</span>
+        <button type="button" id="pin-button" class="button accent" aria-keyshortcuts="N"><svg class="icon"><use href="#i-pin"/></svg><span>Pin a note</span><kbd>N</kbd></button>
+      </div>
+    </section>
+
+    <aside class="notes" aria-labelledby="notes-title">
+      <div class="notes-bar">
+        <div><h2 id="notes-title">Notes</h2><span id="note-count" class="count">0</span></div>
+        <div class="notes-tools"><a id="review-sign-in" class="button quiet" href="/sign-in" target="_blank" rel="noopener" hidden>Sign in with Google</a><span class="local-status" id="local-status">Connecting…</span><button type="button" class="button quiet" id="copy-notes" disabled>Copy for agent</button></div>
+      </div>
+      <div class="notes-content" id="notes-content">
+        <form id="composer" class="composer" hidden>
+          <div class="composer-label"><span id="draft-pin" class="note-number"></span><label for="note-text" id="composer-title">New note</label><time id="draft-time"></time></div>
+          <textarea id="note-text" rows="3" placeholder="What should change here?" maxlength="2000" required></textarea>
+          <p id="note-error" role="alert" hidden></p>
+          <div class="composer-actions">
+            <button type="button" class="button quiet" id="cancel-note">Cancel</button>
+            <button type="submit" class="button accent" id="save-note">Add note</button>
+          </div>
+        </form>
+        <div class="empty" id="empty-notes">
+          <svg class="icon empty-icon"><use href="#i-note"/></svg>
+          <p>No notes yet</p>
+          <p>Scrub to a moment, then pin a note right on the artwork.</p>
+        </div>
+        <ol class="note-list" id="note-list"></ol>
+      </div>
+      <div id="undo-note" class="undo-note" hidden><span>Note deleted</span><button class="button quiet" id="undo-delete" type="button">Undo</button></div>
+    </aside>
+  </main>
+
+  <section class="timeline" aria-labelledby="timeline-title">
+    <div class="transport">
+      <div class="time-block"><h2 id="timeline-title">Timeline</h2><div class="times"><time id="current-time">00:05:48</time><span>/</span><time id="duration"></time></div></div>
+      <div class="transport-buttons">
+        <button type="button" class="icon-button transport-small" id="start" aria-label="Go to start" title="Go to start (Home)"><svg class="icon"><use href="#i-start"/></svg></button>
+        <button type="button" class="icon-button transport-small" id="prev" aria-label="Previous frame" title="Previous frame (←)"><svg class="icon"><use href="#i-prev"/></svg></button>
+        <button type="button" class="icon-button play-button" id="play" aria-label="Play" aria-keyshortcuts="Space" title="Play (Space)"><svg class="icon"><use id="play-glyph" href="#i-play"/></svg></button>
+        <button type="button" class="icon-button transport-small" id="next" aria-label="Next frame" title="Next frame (→)"><svg class="icon"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="transport-options"><label class="speed-label" for="speed"><span class="screen-reader">Playback speed</span><select id="speed" title="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select><svg class="icon"><use href="#i-chevron"/></svg></label></div>
+    </div>
+    <div class="track-scroll" id="track-scroll">
+      <div class="track-grid">
+        <div class="lane-labels"><span>Time</span><span>Scenes</span><span>Notes</span></div>
+        <div class="tracks" id="tracks">
+          <div class="ruler" id="ruler" aria-hidden="true"></div>
+          <div class="filmstrip" id="filmstrip" aria-hidden="true"></div>
+          <div class="note-track" id="note-track" aria-label="Timeline notes"></div>
+          <div class="playhead" id="playhead" aria-hidden="true"><svg viewBox="0 0 14 14"><path d="M0 0h14v7l-7 7-7-7z"/></svg></div>
+          <div class="seek-control" id="seek-control" role="slider" tabindex="0" aria-label="Timeline playhead" aria-keyshortcuts="ArrowLeft ArrowRight Home End"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<dialog id="live-dialog" class="live-dialog" aria-labelledby="live-title">
+  <div class="live-header"><div><h2 id="live-title">Try interactions</h2><p>Play the original @revision build at your own pace.</p></div><button id="close-live" type="button" class="icon-button" aria-label="Back to timeline" title="Back to timeline (Esc)"><svg class="icon"><use href="#i-close"/></svg></button></div>
+  <div class="live-body"><iframe id="live-frame" title="Original interactive @revision build" sandbox="allow-scripts"></iframe></div>
+</dialog>
+
+<dialog id="notes-export" class="live-dialog" aria-labelledby="notes-export-title">
+  <div class="live-header"><div><h2 id="notes-export-title">Copy notes for your agent</h2><p>Copy this text and paste it into the original chat.</p></div><button id="close-notes-export" type="button" class="icon-button" aria-label="Close notes export"><svg class="icon"><use href="#i-close"/></svg></button></div>
+  <div class="export-body"><textarea id="notes-export-text" aria-label="Notes to copy" readonly rows="9"></textarea></div>
+</dialog>
+
+<template id="note-row">
+  <li class="note-row">
+    <button class="note-jump" type="button"><span class="note-number"></span><span class="note-body"><span class="note-meta"><time></time><span class="note-shot"></span></span><span class="note-copy"></span></span></button>
+    <div class="row-actions"><button type="button" class="icon-button edit-note" aria-label="Edit note" title="Edit note"><svg class="icon"><use href="#i-edit"/></svg></button><button type="button" class="icon-button remove-note" aria-label="Delete note" title="Delete note"><svg class="icon"><use href="#i-trash"/></svg></button></div>
+  </li>
+</template>
+
+<div class="screen-reader" id="announcement" aria-live="polite"></div>
+<script id="project-data" type="application/json">/* @project */</script>
+<script>
+/* @editor */
+</script>
+</body>
+</html>
