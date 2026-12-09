@@ -89,7 +89,7 @@ kbd {
   mask-image: radial-gradient(ellipse at center, #000 0, #000b 40%, transparent 86%);
 }
 .stage {
-  position: relative; width: min(calc((100cqh - 28px) * .666667), calc(100% - 24px), 500px); aspect-ratio: 2 / 3;
+  position: relative; width: min(calc((100cqh - 28px) * var(--shape, .666667)), calc(100% - 24px), 500px); aspect-ratio: var(--shape, .666667);
   border-radius: 3px; background: #264940; box-shadow: 0 0 0 1px #9ab6c26b, 0 10px 37px #0309118c;
   isolation: isolate;
 }

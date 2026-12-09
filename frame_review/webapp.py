@@ -80,9 +80,11 @@ async def list_versions(project_id: str) -> dict[str, Any]:
 async def push_draft(project_id: str, animation: str, fps: int, duration: int,
                      assets: dict[str, str] | None = None, start: int = 0,
                      chapters: list[dict[str, Any]] | None = None, source_path: str = "index.html",
-                     revision: str | None = None, request_id: str | None = None) -> dict[str, Any]:
-    """Upload a revision and make it the latest. Pass HTML with window.renderReviewFrame(seconds), a duration in frames, and companion files as filename to base64. Revision numbers are automatic. Reuse request_id when retrying the same upload."""
-    manifest = {"fps": fps, "duration": duration, "start": start, "sourcePath": source_path, "revision": revision}
+                     revision: str | None = None, request_id: str | None = None,
+                     width: int | None = None, height: int | None = None) -> dict[str, Any]:
+    """Upload a revision and make it the latest. Pass HTML with window.renderReviewFrame(seconds), a duration in frames, and companion files as filename to base64. Set width and height to the canvas shape, such as 9 and 16; the preview is 2 by 3 without them. Revision numbers are automatic. Reuse request_id when retrying the same upload."""
+    manifest = {"fps": fps, "duration": duration, "start": start, "sourcePath": source_path, "revision": revision,
+                "width": width, "height": height}
     if chapters is not None:
         manifest["chapters"] = chapters
     body = {"manifest": manifest, "animation": animation, "assets": assets or {}, "requestId": request_id}
@@ -92,7 +94,7 @@ async def push_draft(project_id: str, animation: str, fps: int, duration: int,
 
 @mcp.tool()
 async def start_upload(project_id: str) -> dict[str, Any]:
-    """Get a single-use link for uploading a revision from disk when the draft is too large for push_draft. Within ten minutes, POST application/json to uploadUrl with the animation HTML as a string, a manifest holding fps and duration in frames (start, chapters, sourcePath and revision are optional), assets as filename to base64, and an optional requestId. The link needs no other sign-in, so keep it private."""
+    """Get a single-use link for uploading a revision from disk when the draft is too large for push_draft. Within ten minutes, POST application/json to uploadUrl with the animation HTML as a string, a manifest holding fps and duration in frames (start, chapters, sourcePath, revision, and width and height for the canvas shape are optional), assets as filename to base64, and an optional requestId. The link needs no other sign-in, so keep it private."""
     try:
         actor = await identity.mcp_actor()
         await run_in_threadpool(review.require_owner, project_id, actor)

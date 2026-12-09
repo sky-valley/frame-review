@@ -78,6 +78,18 @@ class ReviewTests(unittest.TestCase):
             self.assertIn("Preview run", client.get("/api/versions/orbit.v1/animation?preview=1").text)
             self.assertNotIn("Preview run", client.get("/api/versions/orbit.v1/animation").text)
 
+    def test_draft_sets_its_preview_shape_and_older_revisions_keep_theirs(self):
+        storage.create_project("orbit", "Orbit")
+        storage.push_draft("orbit", DRAFT)
+        storage.push_draft("orbit", dict(DRAFT, manifest=dict(DRAFT["manifest"], width=9, height=16)))
+        self.assertNotIn("width", storage.load_version("orbit.v1")[0])
+        tall = storage.load_version("orbit.v2")[0]
+        self.assertEqual((tall["width"], tall["height"]), (9, 16))
+        for width, height in [(9, None), (0, 16), (9.5, 16), (50, 9)]:
+            with self.subTest(width=width, height=height), self.assertRaises(storage.RequestError) as rejected:
+                storage.push_draft("orbit", dict(DRAFT, manifest=dict(DRAFT["manifest"], width=width, height=height)))
+            self.assertEqual(rejected.exception.status, 400)
+
     def test_boxed_note_keeps_its_area_and_rejects_one_outside_the_canvas(self):
         storage.create_project("orbit", "Orbit")
         storage.push_draft("orbit", DRAFT)

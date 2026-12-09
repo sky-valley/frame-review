@@ -32,6 +32,12 @@ const notesExport = find('notes-export');
 let original;
 
 let currentFrame = clamp(project.start, 0, duration);
+if (project.width > 0 && project.height > 0) {
+  const divisor = (a, b) => b ? divisor(b, a % b) : a;
+  const shared = divisor(project.width, project.height);
+  find('stage').style.setProperty('--shape', project.width / project.height);
+  find('format-label').textContent = project.width / shared + ':' + project.height / shared;
+}
 let ready = false;
 let playing = false;
 let request = null;

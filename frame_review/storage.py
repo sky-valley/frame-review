@@ -243,6 +243,11 @@ def make_draft(body, id_pattern):
         raise RequestError(400, "The starting frame is outside this draft.")
     if not re.search(r"\bwindow\.renderReviewFrame\s*=", animation) or not re.search(r"</body>", animation, re.I):
         raise RequestError(400, "The HTML needs window.renderReviewFrame(seconds) and a closing body tag.")
+    # The canvas shape in any unit, such as 9 by 16 or 390 by 693. The editor shows 2 by 3 without one.
+    shape = {key: manifest[key] for key in ("width", "height") if manifest.get(key) is not None}
+    if shape and (len(shape) != 2 or not all(type(side) is int and 1 <= side <= 10_000 for side in shape.values())
+                  or not 1 / 4 <= shape["width"] / shape["height"] <= 4):
+        raise RequestError(400, "Set the canvas width and height as whole numbers, no more than four to one.")
     chapters = manifest.get("chapters", [{"frame": 0, "title": "Draft"}])
     if not isinstance(chapters, list) or not 1 <= len(chapters) <= 120:
         raise RequestError(400, "Chapters must be a list of 1 to 120 entries.")
@@ -271,7 +276,7 @@ def make_draft(body, id_pattern):
             assets[name] = base64.b64decode(encoded, validate=True)
         except (ValueError, TypeError):
             raise RequestError(400, f"Invalid encoding for {name}.") from None
-    metadata = dict(version_info(manifest), start=start, chapters=chapters, assets=sorted(assets))
+    metadata = dict(version_info(manifest), start=start, chapters=chapters, assets=sorted(assets), **shape)
     return metadata, animation.encode(), assets, activate
 
 

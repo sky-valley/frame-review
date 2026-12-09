@@ -26,7 +26,7 @@ Open **Connect your agent** from the app. It has setup steps for Codex, Claude w
 
 Try asking, “Create a bit for this draft, upload it to Frame Review, and give me the review link.” After you pin notes, ask the agent to read them and upload a revision to the same bit.
 
-A draft is an HTML document that defines `window.renderReviewFrame(seconds)`. Its review manifest provides the frame rate and duration in frames. Companion images, fonts, and audio can be referenced by plain filename or `assets/filename`.
+A draft is an HTML document that defines `window.renderReviewFrame(seconds)`. Its review manifest provides the frame rate and duration in frames, and can set `width` and `height` for the canvas shape, such as 9 and 16. The preview is 2 by 3 without them. Companion images, fonts, and audio can be referenced by plain filename or `assets/filename`.
 
 A draft that is too large to pass as a tool argument can be uploaded from disk. The agent calls `start_upload` for a single-use link that lasts ten minutes, then posts the files to it.
 
