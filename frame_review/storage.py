@@ -243,7 +243,8 @@ def make_draft(body, id_pattern):
         raise RequestError(400, "The starting frame is outside this draft.")
     if not re.search(r"\bwindow\.renderReviewFrame\s*=", animation) or not re.search(r"</body>", animation, re.I):
         raise RequestError(400, "The HTML needs window.renderReviewFrame(seconds) and a closing body tag.")
-    # The canvas shape in any unit, such as 9 by 16 or 390 by 693. The editor shows 2 by 3 without one.
+    # The canvas shape, such as 9 by 16, or its design size in pixels, such as 390 by 693, which the
+    # editor draws at that size and scales to fit. The editor shows 2 by 3 without one.
     shape = {key: manifest[key] for key in ("width", "height") if manifest.get(key) is not None}
     if shape and (len(shape) != 2 or not all(type(side) is int and 1 <= side <= 10_000 for side in shape.values())
                   or not 1 / 4 <= shape["width"] / shape["height"] <= 4):

@@ -82,7 +82,7 @@ async def push_draft(project_id: str, animation: str, fps: int, duration: int,
                      chapters: list[dict[str, Any]] | None = None, source_path: str = "index.html",
                      revision: str | None = None, request_id: str | None = None,
                      width: int | None = None, height: int | None = None) -> dict[str, Any]:
-    """Upload a revision and make it the latest. Pass HTML with window.renderReviewFrame(seconds), a duration in frames, and companion files as filename to base64. Set width and height to the canvas shape, such as 9 and 16; the preview is 2 by 3 without them. Revision numbers are automatic. Reuse request_id when retrying the same upload."""
+    """Upload a revision and make it the latest. Pass HTML with window.renderReviewFrame(seconds), a duration in frames, and companion files as filename to base64. Set width and height to the design size in pixels, such as 390 and 693, and the preview is drawn at that size and scaled to fit; smaller numbers such as 9 and 16 only set the shape, and the preview is 2 by 3 without them. Revision numbers are automatic. Reuse request_id when retrying the same upload."""
     manifest = {"fps": fps, "duration": duration, "start": start, "sourcePath": source_path, "revision": revision,
                 "width": width, "height": height}
     if chapters is not None:

@@ -32,11 +32,27 @@ const notesExport = find('notes-export');
 let original;
 
 let currentFrame = clamp(project.start, 0, duration);
+// A draft that gives its design size in pixels is drawn at that size and scaled to fit,
+// so fixed-size text keeps its proportions. Small numbers such as 9 by 16 only set the shape.
+const designed = project.width >= 100 && project.height >= 100;
+function fitFrame(frame, box) {
+  if (!designed || !box.clientWidth || !box.clientHeight) return;
+  const scale = Math.min(box.clientWidth / project.width, box.clientHeight / project.height);
+  frame.style.width = project.width + 'px';
+  frame.style.height = project.height + 'px';
+  frame.style.transformOrigin = '0 0';
+  frame.style.transform = 'translate(' + (box.clientWidth - project.width * scale) / 2 + 'px, '
+    + (box.clientHeight - project.height * scale) / 2 + 'px) scale(' + scale + ')';
+}
 if (project.width > 0 && project.height > 0) {
   const divisor = (a, b) => b ? divisor(b, a % b) : a;
   const shared = divisor(project.width, project.height);
   find('stage').style.setProperty('--shape', project.width / project.height);
-  find('format-label').textContent = project.width / shared + ':' + project.height / shared;
+  find('format-label').textContent = designed ? project.width + '×' + project.height
+    : project.width / shared + ':' + project.height / shared;
+  new ResizeObserver(() => fitFrame(find('preview-frame'), find('stage'))).observe(find('stage'));
+  new ResizeObserver(() => fitFrame(find('live-frame'), find('live-frame').parentElement))
+    .observe(find('live-frame').parentElement);
 }
 let ready = false;
 let playing = false;
