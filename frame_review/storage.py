@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS notes (
     revision INTEGER NOT NULL DEFAULT 1,
     deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
     author_id TEXT,
+    width REAL,
+    height REAL,
     PRIMARY KEY (version_id, id),
     UNIQUE (version_id, number)
 );
@@ -94,6 +96,9 @@ def initialize():
             db.execute("ALTER TABLE projects ADD COLUMN owner_id TEXT")
         if not any(row["name"] == "author_id" for row in db.execute("PRAGMA table_info(notes)")):
             db.execute("ALTER TABLE notes ADD COLUMN author_id TEXT")
+        if not any(row["name"] == "width" for row in db.execute("PRAGMA table_info(notes)")):
+            db.execute("ALTER TABLE notes ADD COLUMN width REAL")
+            db.execute("ALTER TABLE notes ADD COLUMN height REAL")
         if db.execute("SELECT 1 FROM settings WHERE key = 'projects_migrated'").fetchone():
             return
         legacy = []
@@ -351,7 +356,7 @@ def push_draft(project_id, body, legacy=False, actor=None):
 
 def visible_notes(db, version_id, actor=None, owner=None):
     rows = db.execute(
-        "SELECT id, number, frame, x, y, text, revision, author_id FROM notes "
+        "SELECT id, number, frame, x, y, width, height, text, revision, author_id FROM notes "
         "WHERE version_id = ? AND deleted = 0 ORDER BY frame, number",
         (version_id,),
     )
@@ -368,7 +373,7 @@ def public_note(note, actor, owner):
 
 def note_by_id(db, version_id, note_id):
     row = db.execute(
-        "SELECT id, number, frame, x, y, text, revision, deleted, author_id FROM notes "
+        "SELECT id, number, frame, x, y, width, height, text, revision, deleted, author_id FROM notes "
         "WHERE version_id = ? AND id = ?",
         (version_id, note_id),
     ).fetchone()
@@ -397,7 +402,13 @@ def clean_creation(note, manifest):
     if not all(type(value) in (int, float) and 0 <= value <= 1 and math.isfinite(value)
                for value in (x, y)):
         raise RequestError(400, "Invalid canvas position.")
-    return clean_id(note.get("id")), frame, x, y, clean_text(note.get("text"))
+    # A box starts at the pin and extends right and down. Both sizes are omitted for a point.
+    width, height = note.get("width"), note.get("height")
+    if (width, height) != (None, None) and not all(
+            type(size) in (int, float) and math.isfinite(size) and 0 < size and start + size <= 1 + 1e-9
+            for start, size in ((x, width), (y, height))):
+        raise RequestError(400, "Invalid canvas box.")
+    return clean_id(note.get("id")), frame, x, y, clean_text(note.get("text")), width, height
 
 
 def insert_note(db, version_id, values, preferred_number=None, actor=None):
@@ -407,10 +418,11 @@ def insert_note(db, version_id, values, preferred_number=None, actor=None):
     ).fetchall()
     taken = {row["number"] for row in used}
     number = preferred_number if preferred_number and preferred_number not in taken else max(taken, default=0) + 1
-    note_id, frame, x, y, text = values
+    note_id, frame, x, y, text, width, height = values
     db.execute(
-        "INSERT INTO notes (version_id, id, number, frame, x, y, text, author_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (version_id, note_id, number, frame, x, y, text, actor),
+        "INSERT INTO notes (version_id, id, number, frame, x, y, text, author_id, width, height) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (version_id, note_id, number, frame, x, y, text, actor, width, height),
     )
 
 
@@ -443,7 +455,7 @@ def mutate_note(db, manifest, body, actor, owner):
         if existing is None:
             insert_note(db, version_id, values, actor=actor)
         elif ((actor and existing["author_id"] != actor) or existing["deleted"]
-              or tuple(existing[key] for key in ("id", "frame", "x", "y", "text")) != values):
+              or tuple(existing[key] for key in ("id", "frame", "x", "y", "text", "width", "height")) != values):
             raise RequestError(409, "That note already exists with different content.")
         return note_by_id(db, version_id, values[0])
 

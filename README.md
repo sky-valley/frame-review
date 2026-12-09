@@ -1,6 +1,6 @@
 # Frame Review
 
-Review browser animations on a timeline. Scrub to a frame, pin feedback on the canvas, and let an agent read the notes and upload the next revision. A bit's link opens its latest revision. Each revision has a permanent link and its own comments.
+Review browser animations on a timeline. Scrub to a frame, pin feedback on the canvas or drag a box around the area you mean, and let an agent read the notes and upload the next revision. A bit's link opens its latest revision. Each revision has a permanent link and its own comments.
 
 ## Try it locally
 

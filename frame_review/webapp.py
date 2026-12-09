@@ -104,15 +104,17 @@ async def start_upload(project_id: str) -> dict[str, Any]:
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 async def get_notes(version_id: str) -> dict[str, Any]:
-    """Read a revision's pinned notes, with exact frames, seconds and normalized canvas positions."""
+    """Read a revision's pinned notes, with exact frames, seconds and normalized canvas positions. A note with width and height marks that boxed area, starting at x and y."""
     return await tool_call(review.read_notes, version_id, use_actor=True)
 
 
 @mcp.tool()
 async def add_note(version_id: str, frame: int, x: float, y: float, text: str,
-                   note_id: str | None = None) -> dict[str, Any]:
-    """Pin a comment to a revision and frame. Coordinates are measured from the top left and range from 0 to 1. Reuse note_id to retry."""
-    note = {"id": note_id or str(uuid4()), "frame": frame, "x": x, "y": y, "text": text}
+                   note_id: str | None = None, width: float | None = None,
+                   height: float | None = None) -> dict[str, Any]:
+    """Pin a comment to a revision and frame. Coordinates are measured from the top left and range from 0 to 1. To box an area, also pass its width and height; x and y are then its top left corner. Reuse note_id to retry."""
+    note = {"id": note_id or str(uuid4()), "frame": frame, "x": x, "y": y, "text": text,
+            "width": width, "height": height}
     result = await tool_call(review.write_notes, version_id, {"operation": "create", "note": note}, use_actor=True)
     return result["note"]
 

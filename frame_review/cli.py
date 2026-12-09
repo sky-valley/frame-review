@@ -94,9 +94,10 @@ def get_notes(version_id: str | None = None) -> dict[str, Any]:
 
 
 def add_note(version_id: str, frame: int, x: float, y: float, text: str,
-             note_id: str | None = None) -> dict[str, Any]:
-    """Pin a comment to a version and frame. x and y range from 0 to 1, measured from the canvas top left. Reuse note_id when retrying."""
-    note = {"id": note_id or str(uuid4()), "frame": frame, "x": x, "y": y, "text": text}
+             note_id: str | None = None, width: float | None = None, height: float | None = None) -> dict[str, Any]:
+    """Pin a comment to a version and frame. x and y range from 0 to 1, measured from the canvas top left. To box an area, also pass its width and height; x and y are then its top left corner. Reuse note_id when retrying."""
+    note = {"id": note_id or str(uuid4()), "frame": frame, "x": x, "y": y, "text": text,
+            "width": width, "height": height}
     return request(notes_path(version_id), {"operation": "create", "note": note})["note"]
 
 
@@ -176,6 +177,8 @@ def main():
     note.add_argument("y", type=float)
     note.add_argument("text")
     note.add_argument("--note-id")
+    note.add_argument("--width", type=float)
+    note.add_argument("--height", type=float)
     edit = commands.add_parser("edit-note")
     edit.add_argument("version_id")
     edit.add_argument("note_id")

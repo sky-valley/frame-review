@@ -41,6 +41,7 @@ let speed = 1;
 let drag = null;
 let selected = null;
 let placing = false;
+let rubber = null;
 let draft = null;
 let deleted = null;
 let activeChapter = null;
@@ -57,6 +58,7 @@ function validNote(note) {
     && Number.isInteger(note.frame) && note.frame >= 0 && note.frame <= duration
     && Number.isFinite(note.x) && note.x >= 0 && note.x <= 1
     && Number.isFinite(note.y) && note.y >= 0 && note.y <= 1
+    && (note.width == null ? note.height == null : note.width > 0 && note.height > 0)
     && typeof note.text === 'string' && Boolean(note.text.trim());
 }
 
@@ -356,11 +358,12 @@ function formatNotesForAgent(notes) {
   const heading = [
     'Frame Review notes for ' + title + ' (' + project.revision + ')',
     'Source: ' + project.sourcePath,
-    'Timecodes are MM:SS:FF at ' + fps + ' fps. Pin coordinates are percentages from the top-left of the canvas.',
+    'Timecodes are MM:SS:FF at ' + fps + ' fps. Pin coordinates are percentages from the top-left of the canvas. A boxed note marks the area that starts at its pin.',
   ].join('\n');
   const entries = notes.map(note => {
     const anchor = 'Note ' + note.number + ' — ' + shotAt(note.frame).title + ' at ' + timecode(note.frame)
-      + ' (frame ' + note.frame + ', x ' + position(note.x) + ', y ' + position(note.y) + ')';
+      + ' (frame ' + note.frame + ', x ' + position(note.x) + ', y ' + position(note.y)
+      + (hasBox(note) ? ', box ' + position(note.width) + ' wide by ' + position(note.height) + ' tall' : '') + ')';
     return anchor + '\n' + note.text.split('\n').map(line => '> ' + line).join('\n');
   });
   return [heading, ...entries].join('\n\n');
@@ -438,6 +441,58 @@ function paintNotes() {
   paintPins();
 }
 
+function hasBox(note) {
+  return note.width > 0 && note.height > 0;
+}
+
+// The area between two canvas points, or a single point when the drag is too small to be deliberate.
+function areaBetween(start, end) {
+  const width = Math.abs(end.x - start.x);
+  const height = Math.abs(end.y - start.y);
+  if (width < .02 || height < .02) return { x: start.x, y: start.y, width: null, height: null };
+  return { x: Math.min(start.x, end.x), y: Math.min(start.y, end.y), width, height };
+}
+
+function canvasPoint(event) {
+  const bounds = find('stage-overlay').getBoundingClientRect();
+  return { x: clamp((event.clientX - bounds.left) / bounds.width, 0, 1),
+           y: clamp((event.clientY - bounds.top) / bounds.height, 0, 1) };
+}
+
+function boxNode(note, pending = false) {
+  const box = document.createElement('span');
+  box.className = 'canvas-box';
+  box.classList.toggle('pending', pending);
+  box.classList.toggle('selected', note.id === selected);
+  box.style.left = note.x * 100 + '%';
+  box.style.top = note.y * 100 + '%';
+  box.style.width = note.width * 100 + '%';
+  box.style.height = note.height * 100 + '%';
+  box.setAttribute('aria-hidden', 'true');
+  return box;
+}
+
+// Drag the new note's pin to box the area the note is about.
+function resizeDraft(event) {
+  if (!draft || draft.id || savingNote || event.button) return;
+  event.preventDefault();
+  // The pin sits on the box's top left corner, so dragging it moves that corner and the opposite one stays put.
+  const anchor = hasBox(draft) ? { x: draft.x + draft.width, y: draft.y + draft.height } : { x: draft.x, y: draft.y };
+  const move = moved => {
+    Object.assign(draft, areaBetween(anchor, canvasPoint(moved)));
+    paintPins();
+  };
+  const end = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', end);
+    removeEventListener('pointercancel', end);
+    copy.focus({ preventScroll: true });
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+}
+
 function pinNode(note, pending = false) {
   const pin = document.createElement(pending ? 'span' : 'button');
   pin.className = 'canvas-pin';
@@ -446,8 +501,11 @@ function pinNode(note, pending = false) {
   pin.style.left = note.x * 100 + '%';
   pin.style.top = note.y * 100 + '%';
   pin.textContent = pending ? '+' : note.number;
-  if (pending) pin.setAttribute('aria-hidden', 'true');
-  else {
+  if (pending) {
+    pin.setAttribute('aria-hidden', 'true');
+    pin.title = 'Drag to box an area';
+    pin.addEventListener('pointerdown', resizeDraft);
+  } else {
     pin.type = 'button';
     pin.style.zIndex = note.id === selected ? 2 : 1;
     pin.setAttribute('aria-label', 'Show note ' + note.number);
@@ -461,12 +519,25 @@ function paintPins() {
   // Keep the pin visible for a few frames when the user lands close to it by dragging.
   const nearby = playing || placing ? [] : saved.notes.filter(note => Math.abs(note.frame - currentFrame) <= 5);
   const pending = draft && !draft.id && Math.abs(draft.frame - currentFrame) <= 5;
-  const key = nearby.map(note => note.id).join('/') + '|' + selected + '|' + (pending ? draft.x + ',' + draft.y : '');
+  const area = note => [note.x, note.y, note.width, note.height].join(',');
+  const key = nearby.map(note => note.id).join('/') + '|' + selected + '|' + (pending ? area(draft) : '')
+    + '|' + (rubber ? area(rubber) : '');
   if (key === renderedPins) return;
   renderedPins = key;
+  const boxes = nearby.filter(hasBox).map(note => boxNode(note));
   const pins = nearby.map(note => pinNode(note));
-  if (pending) pins.push(pinNode(draft, true));
-  find('canvas-pins').replaceChildren(...pins);
+  if (pending) {
+    if (hasBox(draft)) boxes.push(boxNode(draft, true));
+    // Keep the pin being dragged in place so its pointer listeners survive the repaint.
+    const current = find('canvas-pins').querySelector('.canvas-pin.pending');
+    if (current) {
+      current.style.left = draft.x * 100 + '%';
+      current.style.top = draft.y * 100 + '%';
+    }
+    pins.push(current ?? pinNode(draft, true));
+  }
+  if (rubber && hasBox(rubber)) boxes.push(boxNode(rubber, true));
+  find('canvas-pins').replaceChildren(...boxes, ...pins);
 }
 
 function jumpTo(note, focusNote = false) {
@@ -483,6 +554,7 @@ function jumpTo(note, focusNote = false) {
 
 function stopPlacing(shouldPaint = true) {
   placing = false;
+  rubber = null;
   placement.hidden = true;
   find('stage').classList.remove('placing');
   pinButton.setAttribute('aria-pressed', 'false');
@@ -506,7 +578,7 @@ function beginPin() {
   placement.hidden = false;
   find('stage').classList.add('placing');
   pinButton.setAttribute('aria-pressed', 'true');
-  find('canvas-hint').textContent = 'Click the artwork to place your pin';
+  find('canvas-hint').textContent = 'Click to place your pin, or drag to box an area';
   paintPins();
   placement.focus({ preventScroll: true });
   announce('Choose a spot on the artwork.');
@@ -561,12 +633,27 @@ async function deleteNote(note) {
 }
 
 pinButton.addEventListener('click', beginPin);
+let placementStart = null;
+placement.addEventListener('pointerdown', event => {
+  if (event.button) return;
+  placementStart = canvasPoint(event);
+  rubber = null;
+  placement.setPointerCapture(event.pointerId);
+});
+placement.addEventListener('pointermove', event => {
+  if (!placementStart) return;
+  rubber = areaBetween(placementStart, canvasPoint(event));
+  paintPins();
+});
+placement.addEventListener('pointercancel', () => {
+  placementStart = rubber = null;
+  paintPins();
+});
 placement.addEventListener('click', event => {
-  const bounds = placement.getBoundingClientRect();
-  const x = event.detail ? clamp((event.clientX - bounds.left) / bounds.width, 0, 1) : .5;
-  const y = event.detail ? clamp((event.clientY - bounds.top) / bounds.height, 0, 1) : .5;
+  const area = rubber ?? (event.detail ? canvasPoint(event) : { x: .5, y: .5 });
+  placementStart = null;
   stopPlacing(false);
-  openComposer({ frame: currentFrame, x, y });
+  openComposer({ frame: currentFrame, x: area.x, y: area.y, width: area.width ?? null, height: area.height ?? null });
 });
 copy.addEventListener('input', () => copy.setCustomValidity(''));
 find('cancel-note').addEventListener('click', () => {
@@ -582,14 +669,14 @@ composer.addEventListener('submit', async event => {
     copy.reportValidity();
     return;
   }
-  const { id, frame, x, y, revision } = draft;
+  const { id, frame, x, y, width, height, revision } = draft;
   find('note-error').hidden = true;
   let body;
   if (id) {
     body = { operation: 'edit', id, revision, text };
   } else {
     draft.submitId ??= globalThis.crypto?.randomUUID?.() ?? Date.now() + '/' + Math.random().toString(36).slice(2);
-    body = { operation: 'create', note: { id: draft.submitId, frame, x, y, text } };
+    body = { operation: 'create', note: { id: draft.submitId, frame, x, y, text, width: width ?? null, height: height ?? null } };
   }
   const result = await changeNotes(body);
   if (!result) return;

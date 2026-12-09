@@ -78,6 +78,21 @@ class ReviewTests(unittest.TestCase):
             self.assertIn("Preview run", client.get("/api/versions/orbit.v1/animation?preview=1").text)
             self.assertNotIn("Preview run", client.get("/api/versions/orbit.v1/animation").text)
 
+    def test_boxed_note_keeps_its_area_and_rejects_one_outside_the_canvas(self):
+        storage.create_project("orbit", "Orbit")
+        storage.push_draft("orbit", DRAFT)
+        pin = {"id": "area", "frame": 30, "x": .2, "y": .5, "width": .4, "height": .25, "text": "Brighten this"}
+        saved = storage.write_notes("orbit.v1", {"operation": "create", "note": pin})["note"]
+        self.assertEqual((saved["x"], saved["y"], saved["width"], saved["height"]), (.2, .5, .4, .25))
+        self.assertFalse(storage.write_notes("orbit.v1", {"operation": "create", "note": pin})["notes"][1:])
+        point = storage.write_notes("orbit.v1", {"operation": "create", "note": dict(
+            id="point", frame=30, x=.2, y=.5, text="Here")})["note"]
+        self.assertIsNone(point["width"])
+        for width, height in [(.9, .25), (.4, None), (0, .25), (.4, .6)]:
+            with self.subTest(width=width, height=height), self.assertRaises(storage.RequestError) as rejected:
+                storage.write_notes("orbit.v1", {"operation": "create", "note": dict(pin, id="bad", width=width, height=height)})
+            self.assertEqual(rejected.exception.status, 400)
+
     def test_upload_link_publishes_once_as_the_owner_who_asked(self):
         storage.create_project("orbit", "Orbit", "owner")
         with self.assertRaises(storage.RequestError) as blocked:
