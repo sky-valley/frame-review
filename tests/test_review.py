@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
-from frame_review import storage
+from frame_review import cli, storage, webapp
 from frame_review.webapp import app
 
 
@@ -77,6 +77,41 @@ class ReviewTests(unittest.TestCase):
             self.assertIn('"hasSeparatePreview":true', client.get("/bits/orbit").text)
             self.assertIn("Preview run", client.get("/api/versions/orbit.v1/animation?preview=1").text)
             self.assertNotIn("Preview run", client.get("/api/versions/orbit.v1/animation").text)
+
+    def test_upload_link_publishes_once_as_the_owner_who_asked(self):
+        storage.create_project("orbit", "Orbit", "owner")
+        with self.assertRaises(storage.RequestError) as blocked:
+            storage.require_owner("orbit", "reviewer")
+        self.assertEqual(blocked.exception.status, 403)
+        self.enterContext(patch.dict(webapp.upload_links, clear=True))
+        path = webapp.issue_upload_link("orbit", "owner")
+        with TestClient(app, base_url="http://localhost:8080") as client:
+            self.assertEqual(client.post(path, json={"manifest": {"fps": 30}, "animation": ""}).status_code, 400)
+            uploaded = client.post(path, json=DRAFT)
+            self.assertEqual((uploaded.status_code, uploaded.json()["version"]["id"]), (201, "orbit.v1"))
+            self.assertEqual(uploaded.json()["reviewUrl"], "/bits/orbit/revisions/orbit.v1")
+            self.assertEqual(client.post(path, json=DRAFT).status_code, 404)
+            stolen = webapp.issue_upload_link("orbit", "reviewer")
+            self.assertEqual(client.post(stolen, json=DRAFT).status_code, 403)
+            expired = webapp.issue_upload_link("orbit", "owner")
+            token = expired.rsplit("/", 1)[1]
+            webapp.upload_links[token] = ("orbit", "owner", 0)
+            self.assertEqual(client.post(expired, json=DRAFT).status_code, 404)
+        self.assertEqual(len(storage.list_revisions("orbit")["versions"]), 1)
+
+    def test_cli_sends_a_draft_to_its_upload_link(self):
+        draft = self.data / "draft.html"
+        draft.write_text(DRAFT["animation"])
+        manifest = self.data / "draft.json"
+        manifest.write_text(json.dumps(DRAFT["manifest"]))
+        reply = {"reviewPath": "/bits/orbit/revisions/orbit.v1", "projectPath": "/bits/orbit"}
+        with patch.object(cli, "request", return_value=reply) as request:
+            result = cli.push_draft(str(draft), str(manifest), upload_url="https://review.example/api/uploads/token")
+            self.assertEqual(request.call_args.args[0], "/api/uploads/token")
+            self.assertEqual(request.call_args.args[2], "https://review.example")
+            self.assertEqual(result["reviewUrl"], "https://review.example/bits/orbit/revisions/orbit.v1")
+            with self.assertRaises(ValueError):
+                cli.push_draft(str(draft), str(manifest), upload_url="https://review.example/api/bits/orbit/revisions")
 
     def test_local_connection_guide(self):
         with TestClient(app, base_url="http://localhost:8080") as client:

@@ -24,19 +24,20 @@ class NoRedirects(HTTPRedirectHandler):
 OPENER = build_opener(ProxyHandler({}), NoRedirects)
 
 
-def request(path, body=None):
-    address = urlsplit(BASE_URL)
+def request(path, body=None, origin=None):
+    origin = origin or BASE_URL
+    address = urlsplit(origin)
     local = address.scheme == "http" and address.hostname in {"127.0.0.1", "localhost", "::1"}
     if (not (local or address.scheme == "https" and address.hostname)
             or address.path or address.username or address.password or address.query or address.fragment):
-        raise ValueError("FRAME_REVIEW_URL must be a loopback HTTP or hosted HTTPS origin.")
+        raise ValueError("Use a loopback HTTP or hosted HTTPS origin for Frame Review.")
     headers = {"Accept": "application/json"}
     data = None
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
     try:
-        with OPENER.open(Request(BASE_URL + path, data=data, headers=headers), timeout=20) as response:
+        with OPENER.open(Request(origin + path, data=data, headers=headers), timeout=60) as response:
             return json.load(response)
     except HTTPError as error:
         with error:
@@ -106,8 +107,9 @@ def edit_note(version_id: str, note_id: str, revision: int, text: str) -> dict[s
 
 
 def push_draft(html_path: str, manifest_path: str, asset_paths: list[str] | None = None,
-               activate: bool = True, project_id: str | None = None, request_id: str | None = None) -> dict[str, Any]:
-    """Upload an HTML file from this machine. For a bit, include project_id and the draft's frame rate and duration in the manifest. Reuse request_id to retry the same upload."""
+               activate: bool = True, project_id: str | None = None, request_id: str | None = None,
+               upload_url: str | None = None) -> dict[str, Any]:
+    """Upload an HTML file from this machine. For a bit, include project_id and the draft's frame rate and duration in the manifest. Reuse request_id to retry the same upload. For a hosted bit, pass the upload_url from the hosted start_upload tool instead of project_id."""
     source = Path(html_path).expanduser().resolve(strict=True)
     manifest = json.loads(Path(manifest_path).expanduser().read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
@@ -121,16 +123,22 @@ def push_draft(html_path: str, manifest_path: str, asset_paths: list[str] | None
         if asset.name in assets:
             raise ValueError(f"Asset filenames must be unique: {asset.name}")
         assets[asset.name] = base64.b64encode(asset.read_bytes()).decode()
+    origin = BASE_URL
     path = f"/api/bits/{quote(project_id, safe='')}/revisions" if project_id else "/api/versions"
+    if upload_url:
+        link = urlsplit(upload_url)
+        if not link.path.startswith("/api/uploads/") or link.query or link.fragment:
+            raise ValueError("Use the uploadUrl returned by start_upload.")
+        origin, path = f"{link.scheme}://{link.netloc}", link.path
     result = request(path, {
         "manifest": manifest,
         "animation": source.read_text(encoding="utf-8"),
         "assets": assets,
         "activate": activate,
         "requestId": request_id,
-    })
-    result["reviewUrl"] = BASE_URL + result["reviewPath"]
-    result["projectUrl"] = BASE_URL + result["projectPath"]
+    }, origin)
+    result["reviewUrl"] = origin + result["reviewPath"]
+    result["projectUrl"] = origin + result["projectPath"]
     return result
 
 
@@ -180,6 +188,7 @@ def main():
     push.add_argument("--keep-current", dest="activate", action="store_false")
     push.add_argument("--project", dest="project_id")
     push.add_argument("--request-id")
+    push.add_argument("--upload-url", help="Single-use link from the hosted start_upload tool")
     args = vars(parser.parse_args())
     action = args.pop("action")
     if action == "serve":

@@ -28,6 +28,12 @@ Try asking, “Create a bit for this draft, upload it to Frame Review, and give 
 
 A draft is an HTML document that defines `window.renderReviewFrame(seconds)`. Its review manifest provides the frame rate and duration in frames. Companion images, fonts, and audio can be referenced by plain filename or `assets/filename`.
 
+A draft that is too large to pass as a tool argument can be uploaded from disk. The agent calls `start_upload` for a single-use link that lasts ten minutes, then posts the files to it.
+
+```sh
+uv run --locked python -m frame_review.cli push-draft draft.html draft.json --upload-url "$UPLOAD_URL"
+```
+
 ## Host it
 
 Build with `docker build -t frame-review .`. Mount a persistent directory at `/data` and publish port `8080` behind HTTPS. Keep the database, revision assets, and encrypted OAuth state together when making backups.

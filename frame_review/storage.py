@@ -148,6 +148,13 @@ def get_project(db, project_id):
     return project
 
 
+def require_owner(project_id, actor=None):
+    with closing(connect()) as db:
+        project = get_project(db, project_id)
+    if actor and project["owner_id"] != actor:
+        raise RequestError(403, "Only the bit owner can publish its revisions.")
+
+
 def list_projects():
     with closing(connect()) as db:
         projects = db.execute("SELECT * FROM projects ORDER BY rowid DESC").fetchall()

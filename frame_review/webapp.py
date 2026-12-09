@@ -5,7 +5,9 @@ from html import escape
 import json
 import logging
 import re
+import secrets
 import sqlite3
+import time
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -30,8 +32,21 @@ ORIGIN = identity.ORIGIN
 LOCAL_HOST = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\Z")
 
 mcp = FastMCP("Frame Review", auth=identity.mcp_provider,
-              instructions=("Create a bit with create_project and upload it with push_draft. Use its bit URL for the "
+              instructions=("Create a bit with create_project and upload it with push_draft. When the draft is too large "
+                            "to pass as a tool argument, call start_upload and POST the files from disk. Use its bit URL for the "
                             "latest draft and the exact revision for pinned notes. The connected Google account owns the bits it creates."))
+UPLOAD_LINK_SECONDS = 600
+# Upload links live in memory: they are short-lived and the server runs as one process.
+upload_links = {}
+
+
+def issue_upload_link(project_id, actor):
+    now = time.monotonic()
+    for token in [token for token, link in upload_links.items() if link[2] <= now]:
+        del upload_links[token]
+    token = secrets.token_urlsafe(32)
+    upload_links[token] = (project_id, actor, now + UPLOAD_LINK_SECONDS)
+    return f"/api/uploads/{token}"
 
 
 async def tool_call(operation, *args, use_actor=False):
@@ -73,6 +88,18 @@ async def push_draft(project_id: str, animation: str, fps: int, duration: int,
     body = {"manifest": manifest, "animation": animation, "assets": assets or {}, "requestId": request_id}
     result = await tool_call(review.push_draft, project_id, body, use_actor=True)
     return dict(result, projectUrl=ORIGIN + result["projectPath"], reviewUrl=ORIGIN + result["reviewPath"])
+
+
+@mcp.tool()
+async def start_upload(project_id: str) -> dict[str, Any]:
+    """Get a single-use link for uploading a revision from disk when the draft is too large for push_draft. Within ten minutes, POST application/json to uploadUrl with the animation HTML as a string, a manifest holding fps and duration in frames (start, chapters, sourcePath and revision are optional), assets as filename to base64, and an optional requestId. The link needs no other sign-in, so keep it private."""
+    try:
+        actor = await identity.mcp_actor()
+        await run_in_threadpool(review.require_owner, project_id, actor)
+    except RequestError as error:
+        raise ToolError(str(error)) from None
+    path = issue_upload_link(project_id, actor)
+    return {"uploadUrl": ORIGIN + path, "uploadPath": path, "expiresInSeconds": UPLOAD_LINK_SECONDS}
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -181,7 +208,7 @@ def editor(request):
         if version_id is None:
             project = review.list_revisions(project_id)["project"]
             if project["latestRevision"] is None:
-                return index_page(project["title"], "<p>Ask your agent to upload the first revision with <code>push_draft</code>.</p>")
+                return index_page(project["title"], "<p>Ask your agent to upload the first revision with <code>push_draft</code>, or <code>start_upload</code> for a large draft.</p>")
             version_id = project["latestRevision"]["id"]
     manifest, folder = review.load_version(version_id, project_id)
     manifest["hasSeparatePreview"] = (folder / "preview.html").is_file()
@@ -211,6 +238,23 @@ async def revisions_api(request):
     body = await json_body(request, review.MAX_DRAFT_BODY)
     result = await run_in_threadpool(review.push_draft, project_id or review.DEFAULT_PROJECT, body,
                                      legacy=project_id is None, actor=actor)
+    return JSONResponse(result, status_code=201 if result["created"] else 200)
+
+
+async def upload_api(request):
+    token = request.path_params["token"]
+    # Read the draft before answering, so a client that is still sending receives the reply.
+    body = await json_body(request, review.MAX_DRAFT_BODY)
+    link = upload_links.pop(token, None)
+    if link is None or link[2] <= time.monotonic():
+        raise RequestError(404, "This upload link has expired or was already used. Get a new one with start_upload.")
+    project_id, actor, _ = link
+    try:
+        result = await run_in_threadpool(review.push_draft, project_id, body, actor=actor)
+    except RequestError:
+        upload_links[token] = link  # a rejected draft can be corrected and sent again
+        raise
+    result = dict(result, projectUrl=ORIGIN + result["projectPath"], reviewUrl=ORIGIN + result["reviewPath"])
     return JSONResponse(result, status_code=201 if result["created"] else 200)
 
 
@@ -301,6 +345,7 @@ app = Starlette(lifespan=lifespan,
                         Route("/api/bits/{project_id}", revisions_api),
                         Route("/api/bits/{project_id}/revisions", revisions_api, methods=["POST"]),
                         Route("/api/versions", revisions_api, methods=["GET", "POST"]),
+                        Route("/api/uploads/{token}", upload_api, methods=["POST"]),
                         Route("/api/versions/{version_id}/animation", animation),
                         Route("/api/versions/{version_id}/notes", notes_api, methods=["GET", "POST"]),
                         Mount("/", app=mcp_http)],
