@@ -41,5 +41,6 @@ wants = ["network-online.target"]
 
 [target.systemd.service]
 ExecStartPost = '/usr/bin/curl -fsS --retry 10 --retry-all-errors --retry-delay 1 -H "Host: ${FRAME_REVIEW_HEALTH_HOST}" http://127.0.0.1:${FRAME_REVIEW_HOST_PORT}/healthz'
+ExecStop = '-/usr/bin/docker stop --timeout 12 frame-review-managed'
 TimeoutStartSec = "45s"
 TimeoutStopSec = "20s"

@@ -18,4 +18,4 @@ ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
 COPY --from=checks /app/.venv /app/.venv
 COPY --from=checks /app/frame_review /app/frame_review
 EXPOSE 8080
-CMD ["python", "-m", "uvicorn", "frame_review.webapp:app", "--host", "0.0.0.0", "--port", "8080", "--no-proxy-headers", "--no-access-log"]
+CMD ["python", "-m", "uvicorn", "frame_review.webapp:app", "--host", "0.0.0.0", "--port", "8080", "--no-proxy-headers", "--no-access-log", "--timeout-graceful-shutdown", "8"]
