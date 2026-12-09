@@ -93,8 +93,10 @@ kbd {
   border-radius: 3px; background: #264940; box-shadow: 0 0 0 1px #9ab6c26b, 0 10px 37px #0309118c;
   isolation: isolate;
 }
-.stage iframe, .stage-overlay, .preview-error { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: inherit; }
-.stage iframe, .stage-overlay { pointer-events: none; }
+.stage iframe, .stage video, .stage-overlay, .preview-error { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: inherit; }
+.stage iframe, .stage video, .stage-overlay { pointer-events: none; }
+.stage video { object-fit: fill; }
+.stage.captured { overflow: hidden; }
 .preview-error { display: grid; place-items: center; padding: 15%; text-align: center; background: var(--raised); }
 .stage.placing { box-shadow: 0 0 0 2px var(--accent), 0 10px 37px #0309118c; }
 #placement { display: block; position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: none; cursor: crosshair; pointer-events: auto; }

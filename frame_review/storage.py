@@ -224,13 +224,41 @@ def get_version(version_id):
         return revision_info(row)
 
 
+def capture_files(encoded):
+    try:
+        video = base64.b64decode(encoded, validate=True)
+    except (ValueError, TypeError):
+        raise RequestError(400, "Invalid encoding for the MP4 capture.") from None
+    offset = 0
+    boxes = set()
+    while offset + 8 <= len(video):
+        size = int.from_bytes(video[offset:offset + 4])
+        if size < 8 or offset + size > len(video):
+            break
+        boxes.add(video[offset + 4:offset + 8])
+        offset += size
+    if (offset != len(video) or video[4:8] != b"ftyp"
+            or not {b"moov", b"mdat"}.issubset(boxes)):
+        raise RequestError(400, "The capture must be a complete MP4 file from the recorder.")
+    return {"capture.mp4": video}
+
+
 def make_draft(body, id_pattern):
     manifest = body.get("manifest")
     animation = body.get("animation")
+    capture = body.get("capture")
     encoded_assets = body.get("assets", {})
     activate = body.get("activate", False)
-    if not isinstance(manifest, dict) or not isinstance(animation, str) or not isinstance(encoded_assets, dict):
-        raise RequestError(400, "A draft requires a manifest, animation HTML, and named assets.")
+    if not isinstance(manifest, dict) or not isinstance(encoded_assets, dict):
+        raise RequestError(400, "A draft requires a manifest and named assets.")
+    if capture is not None:
+        if animation is not None or encoded_assets or not isinstance(capture, str):
+            raise RequestError(400, "Send a base64 MP4 capture or animation HTML with its assets.")
+        files = capture_files(capture)
+    else:
+        if not isinstance(animation, str) or not re.search(r"\bwindow\.renderReviewFrame\s*=", animation) or not re.search(r"</body>", animation, re.I):
+            raise RequestError(400, "The HTML needs window.renderReviewFrame(seconds) and a closing body tag.")
+        files = {"animation.html": animation.encode()}
     if not all(isinstance(manifest.get(key), str) for key in ("id", "revision", "sourcePath")):
         raise RequestError(400, "The manifest must include the version ID, revision label, and source path.")
     if not id_pattern.fullmatch(manifest["id"]) or not REVISION_LABEL.fullmatch(manifest["revision"]):
@@ -241,14 +269,16 @@ def make_draft(body, id_pattern):
     start = manifest.get("start", 0)
     if type(start) is not int or not 0 <= start < manifest["duration"]:
         raise RequestError(400, "The starting frame is outside this draft.")
-    if not re.search(r"\bwindow\.renderReviewFrame\s*=", animation) or not re.search(r"</body>", animation, re.I):
-        raise RequestError(400, "The HTML needs window.renderReviewFrame(seconds) and a closing body tag.")
     # The canvas shape, such as 9 by 16, or its design size in pixels, such as 390 by 693, which the
     # editor draws at that size and scales to fit. The editor shows 2 by 3 without one.
     shape = {key: manifest[key] for key in ("width", "height") if manifest.get(key) is not None}
     if shape and (len(shape) != 2 or not all(type(side) is int and 1 <= side <= 10_000 for side in shape.values())
                   or not 1 / 4 <= shape["width"] / shape["height"] <= 4):
         raise RequestError(400, "Set the canvas width and height as whole numbers, no more than four to one.")
+    source_digest = manifest.get("sourceDigest")
+    if capture is not None and (not shape or not isinstance(source_digest, str)
+                                or not re.fullmatch(r"[0-9a-f]{64}", source_digest)):
+        raise RequestError(400, "A capture requires its viewport size and draft SHA-256 digest.")
     chapters = manifest.get("chapters", [{"frame": 0, "title": "Draft"}])
     if not isinstance(chapters, list) or not 1 <= len(chapters) <= 120:
         raise RequestError(400, "Chapters must be a list of 1 to 120 entries.")
@@ -269,16 +299,18 @@ def make_draft(body, id_pattern):
         raise RequestError(400, "The first chapter must start at frame zero and activate must be true or false.")
     if len(encoded_assets) > 50:
         raise RequestError(400, "A draft can have up to 50 companion assets.")
-    assets = {}
     for name, encoded in encoded_assets.items():
         if not ASSET_NAME.fullmatch(name) or Path(name).suffix.lower() not in ASSET_TYPES or not isinstance(encoded, str):
             raise RequestError(400, "Use a plain filename and a supported image, font or audio type for each asset.")
         try:
-            assets[name] = base64.b64decode(encoded, validate=True)
+            files[f"assets/{name}"] = base64.b64decode(encoded, validate=True)
         except (ValueError, TypeError):
             raise RequestError(400, f"Invalid encoding for {name}.") from None
-    metadata = dict(version_info(manifest), start=start, chapters=chapters, assets=sorted(assets), **shape)
-    return metadata, animation.encode(), assets, activate
+    metadata = dict(version_info(manifest), start=start, chapters=chapters, assets=sorted(encoded_assets), **shape)
+    if capture is not None:
+        metadata.update(capture=True, sourceDigest=source_digest)
+    files["manifest.json"] = json.dumps(metadata, sort_keys=True).encode()
+    return metadata, files, activate
 
 
 def push_draft(project_id, body, legacy=False, actor=None):
@@ -310,11 +342,9 @@ def push_draft(project_id, body, legacy=False, actor=None):
                     number = f"v{(last or 0) + 1}"
             submitted = dict(submitted, id=f"{project_id}.{number}", revision=number)
             submitted.setdefault("sourcePath", "index.html")
-        manifest, animation, assets, activate = make_draft(dict(body, manifest=submitted),
-                                                           VERSION_ID if legacy else PROJECT_VERSION_ID)
+        manifest, files, activate = make_draft(dict(body, manifest=submitted),
+                                               VERSION_ID if legacy else PROJECT_VERSION_ID)
         version_id = manifest["id"]
-        files = {"animation.html": animation, "manifest.json": json.dumps(manifest, sort_keys=True).encode()}
-        files.update({f"assets/{name}": contents for name, contents in assets.items()})
         fingerprint = sha256(json.dumps({name: sha256(contents).hexdigest()
                                          for name, contents in files.items()}, sort_keys=True).encode()).hexdigest()
         existing = db.execute("SELECT * FROM revisions WHERE id = ?", (version_id,)).fetchone()
@@ -403,7 +433,8 @@ def clean_creation(note, manifest):
         raise RequestError(400, "Invalid note.")
     frame = note.get("frame")
     x, y = note.get("x"), note.get("y")
-    if type(frame) is not int or not 0 <= frame <= manifest["duration"]:
+    last_frame = manifest["duration"] - int(bool(manifest.get("capture")))
+    if type(frame) is not int or not 0 <= frame <= last_frame:
         raise RequestError(400, "The note is outside this version's timeline.")
     if not all(type(value) in (int, float) and 0 <= value <= 1 and math.isfinite(value)
                for value in (x, y)):
@@ -499,7 +530,7 @@ def read_notes(version_id, actor=None):
 
 
 def write_notes(version_id, body, actor=None):
-    version = get_version(version_id)
+    version, _ = load_version(version_id)
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         owner = get_project(db, version["projectId"])["owner_id"]

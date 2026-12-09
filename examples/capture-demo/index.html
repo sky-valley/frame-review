@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Move the moon</title>
+<style>
+  html { color-scheme: dark; font: 18px system-ui, sans-serif; background: #131e2a; }
+  body { padding: 1rem; }
+  canvas { width: 100%; height: 230px; border-radius: 1rem; background: #243648; touch-action: none; }
+</style>
+</head>
+<body>
+<h1>Move the moon</h1>
+<p>Drag it to the right.</p>
+<canvas id="sky" width="360" height="230" aria-label="Moon in the night sky"></canvas>
+<p role="status">Moon ready</p>
+<script>
+const sky = document.getElementById('sky');
+const ctx = sky.getContext('2d');
+const status = document.querySelector('[role=status]');
+let moon = 80;
+let target = moon;
+sky.addEventListener('pointerdown', event => sky.setPointerCapture(event.pointerId));
+sky.addEventListener('pointerup', () => { status.textContent = 'Moon moved'; });
+sky.addEventListener('pointermove', event => {
+  if (sky.hasPointerCapture(event.pointerId)) {
+    target = event.offsetX / sky.clientWidth * sky.width;
+  }
+});
+function draw() {
+  moon += (target - moon) * .14;
+  ctx.clearRect(0, 0, sky.width, sky.height);
+  ctx.beginPath();
+  ctx.arc(moon, 115, 25, 0, Math.PI * 2);
+  ctx.fillStyle = '#f3d492';
+  ctx.fill();
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>

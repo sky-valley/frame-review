@@ -22,7 +22,7 @@ from starlette.middleware import Middleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.requests import ClientDisconnect, Request
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 
 from . import identity, storage as review
@@ -33,7 +33,9 @@ LOCAL_HOST = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\Z")
 
 mcp = FastMCP("Frame Review", auth=identity.mcp_provider,
               instructions=("Create a bit with create_project and upload it with push_draft. When the draft is too large "
-                            "to pass as a tool argument, call start_upload and POST the files from disk. Use its bit URL for the "
+                            "to pass as a tool argument, call start_upload and send it from disk. For an interactive draft, "
+                            "follow the walkthrough capture guide at https://github.com/sky-valley/frame-review#record-an-interactive-draft. "
+                            "Use its bit URL for the "
                             "latest draft and the exact revision for pinned notes. The connected Google account owns the bits it creates."))
 UPLOAD_LINK_SECONDS = 600
 # Upload links live in memory: they are short-lived and the server runs as one process.
@@ -94,7 +96,7 @@ async def push_draft(project_id: str, animation: str, fps: int, duration: int,
 
 @mcp.tool()
 async def start_upload(project_id: str) -> dict[str, Any]:
-    """Get a single-use link for uploading a revision from disk when the draft is too large for push_draft. Within ten minutes, POST application/json to uploadUrl with the animation HTML as a string, a manifest holding fps and duration in frames (start, chapters, sourcePath, revision, and width and height for the canvas shape are optional), assets as filename to base64, and an optional requestId. The link needs no other sign-in, so keep it private."""
+    """Get a single-use link for uploading an HTML draft or a recorded walkthrough from disk. Within ten minutes, run the Frame Review CLI push-draft or push-capture command with --upload-url. Keep the link private. The JSON upload requires a manifest and either animation HTML with optional assets, or a base64 MP4 capture with the recorder's manifest. Reuse requestId across retries."""
     try:
         actor = await identity.mcp_actor()
         await run_in_threadpool(review.require_owner, project_id, actor)
@@ -196,7 +198,7 @@ def connect_agent(request):
 <p><strong>Codex.</strong> Go to <strong>Settings → MCP servers → Add server</strong>, choose <strong>Streamable HTTP</strong>, and paste the URL.{codex_login}</p>
 <details><summary>Claude Code (terminal)</summary><pre><code>claude mcp add --transport http frame-review {endpoint}{claude_login}</code></pre></details>
 </li>
-<li><h2>Ask your agent</h2><p>“Create a bit for this draft, upload it to Frame Review, and give me the review link.”</p></li>
+<li><h2>Ask your agent</h2><p>“Send this draft to Frame Review so I can scrub and pin notes.” For an interactive draft, point your agent to the <a href="https://github.com/sky-valley/frame-review#record-an-interactive-draft">browser walkthrough guide</a>.</p></li>
 <li><h2>Review and repeat</h2><p>Open the link, scrub to a moment, and pin a note. Then ask your agent, “Read my notes and upload a new revision to the same bit.”</p></li>
 </ol>""")
 
@@ -264,7 +266,16 @@ async def upload_api(request):
 
 def animation(request):
     manifest, folder = review.load_version(request.path_params["version_id"])
+    if manifest.get("capture"):
+        raise RequestError(404, "This revision uses a captured walkthrough.")
     return PlainTextResponse(review.animation_document(manifest, folder, preview=request.query_params.get("preview") == "1"))
+
+
+def capture(request):
+    manifest, folder = review.load_version(request.path_params["version_id"])
+    if not manifest.get("capture"):
+        raise RequestError(404, "This revision has no captured walkthrough.")
+    return FileResponse(folder / "capture.mp4", media_type="video/mp4")
 
 
 async def notes_api(request):
@@ -351,6 +362,7 @@ app = Starlette(lifespan=lifespan,
                         Route("/api/versions", revisions_api, methods=["GET", "POST"]),
                         Route("/api/uploads/{token}", upload_api, methods=["POST"]),
                         Route("/api/versions/{version_id}/animation", animation),
+                        Route("/api/versions/{version_id}/capture.mp4", capture),
                         Route("/api/versions/{version_id}/notes", notes_api, methods=["GET", "POST"]),
                         Mount("/", app=mcp_http)],
                 exception_handlers={RequestError: request_error, sqlite3.OperationalError: database_error,

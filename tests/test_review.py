@@ -1,3 +1,4 @@
+import base64
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +23,59 @@ class ReviewTests(unittest.TestCase):
         self.data = Path(directory)
         self.enterContext(patch.multiple(storage, DATA=self.data, DATABASE=self.data / "review.sqlite3"))
         storage.initialize()
+
+    def test_capture_revisions_support_ranges_and_keep_pins_on_their_frames(self):
+        # Minimal top-level MP4 boxes. Actual encoded frames are exercised in the browser check.
+        def box(kind, data):
+            return (8 + len(data)).to_bytes(4) + kind + data
+
+        video = box(b"ftyp", b"isom\0\0\0\0isom") + box(b"moov", b"metadata") + box(b"mdat", b"samples")
+        manifest = dict(DRAFT["manifest"], width=390, height=693, sourceDigest="a" * 64,
+                        chapters=[{"frame": 0, "title": "Open"}, {"frame": 15, "title": "Drag"}])
+        body = {"manifest": manifest, "capture": base64.b64encode(video).decode(), "requestId": "first"}
+        with TestClient(app, base_url="http://localhost:8080") as client:
+            client.post("/api/bits", json={"id": "moon", "title": "Moon"})
+            uploads = "/api/bits/moon/revisions"
+            self.assertEqual(client.post(uploads, json=dict(body, capture="!!!!")).status_code, 400)
+            self.assertEqual(client.post(uploads, json=dict(body, capture=base64.b64encode(video[:-1]).decode())).status_code, 400)
+            self.assertEqual(client.post(uploads, json=dict(body, animation=DRAFT["animation"])).status_code, 400)
+            self.assertEqual(client.post(uploads, json=dict(body, manifest=DRAFT["manifest"])).status_code, 400)
+            self.assertEqual(client.post(uploads, json=body).status_code, 201)
+            retry = client.post(uploads, json=body)
+            self.assertFalse(retry.json()["created"])
+            first = "/api/versions/moon.v1"
+            partial = client.get(first + "/capture.mp4", headers={"Range": "bytes=4-7", "Accept-Encoding": "gzip"})
+            self.assertEqual((partial.status_code, partial.content), (206, b"ftyp"))
+            self.assertEqual(partial.headers["Content-Range"], f"bytes 4-7/{len(video)}")
+            self.assertEqual(partial.headers["Content-Type"], "video/mp4")
+            self.assertEqual(client.head(first + "/capture.mp4").headers["Accept-Ranges"], "bytes")
+            self.assertEqual(client.get(first + "/animation").status_code, 404)
+            note = {"operation": "create", "note": {"id": "pin", "frame": 119, "x": .5, "y": .5, "text": "Last frame"}}
+            saved = client.post(first + "/notes", json=note)
+            self.assertEqual(saved.json()["note"]["frame"], 119)
+            note["note"].update(id="outside", frame=120)
+            self.assertEqual(client.post(first + "/notes", json=note).status_code, 400)
+            self.assertEqual(client.post(uploads, json=DRAFT).status_code, 201)
+            self.assertEqual(client.get("/api/versions/moon.v2/capture.mp4").status_code, 404)
+            self.assertIn('"id":"moon.v2"', client.get("/bits/moon").text)
+            self.assertIn('"capture":true', client.get("/bits/moon/revisions/moon.v1").text)
+            self.assertEqual(client.get(first + "/notes").json()["notes"][0]["text"], "Last frame")
+
+    def test_capture_cli_uses_manifest_and_retries_the_same_files(self):
+        take = self.data / "take"
+        take.mkdir()
+        (take / "manifest.json").write_text('{"fps": 30}')
+        (take / "capture.mp4").write_bytes(b"recorded media")
+        response = {"reviewPath": "/bits/moon/revisions/moon.v1", "projectPath": "/bits/moon"}
+        with patch.object(cli, "request", side_effect=lambda *args: dict(response)) as request:
+            result = cli.push_capture(str(take), upload_url="https://review.example/api/uploads/token")
+            cli.push_capture(str(take), project_id="moon")
+        first, second = (call.args for call in request.call_args_list)
+        self.assertEqual(first[0], "/api/uploads/token")
+        self.assertEqual(first[2], "https://review.example")
+        self.assertEqual(first[1], second[1])
+        self.assertEqual(base64.b64decode(first[1]["capture"]), b"recorded media")
+        self.assertEqual(result["reviewUrl"], "https://review.example/bits/moon/revisions/moon.v1")
 
     def test_only_the_bit_owner_can_publish_and_retry(self):
         storage.create_project("orbit", "Orbit", "owner")
