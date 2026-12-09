@@ -17,6 +17,8 @@ const percent = frame => frame / duration * 100;
 const track = find('tracks');
 const scrub = find('seek-control');
 const preview = find('preview-frame');
+const capture = project.capture ? find('capture-frame') : null;
+const lastFrame = capture ? duration - 1 : duration;
 const player = find('play');
 const pinButton = find('pin-button');
 const placement = find('placement');
@@ -31,7 +33,7 @@ const copyNotesButton = find('copy-notes');
 const notesExport = find('notes-export');
 let original;
 
-let currentFrame = clamp(project.start, 0, duration);
+let currentFrame = clamp(project.start, 0, lastFrame);
 // A draft that gives its design size in pixels is drawn at that size and scaled to fit,
 // so fixed-size text keeps its proportions. Small numbers such as 9 by 16 only set the shape.
 const designed = project.width >= 100 && project.height >= 100;
@@ -50,9 +52,10 @@ if (project.width > 0 && project.height > 0) {
   find('stage').style.setProperty('--shape', project.width / project.height);
   find('format-label').textContent = designed ? project.width + '×' + project.height
     : project.width / shared + ':' + project.height / shared;
-  new ResizeObserver(() => fitFrame(find('preview-frame'), find('stage'))).observe(find('stage'));
-  new ResizeObserver(() => fitFrame(find('live-frame'), find('live-frame').parentElement))
-    .observe(find('live-frame').parentElement);
+  if (!capture) {
+    new ResizeObserver(() => fitFrame(preview, find('stage'))).observe(find('stage'));
+    new ResizeObserver(() => fitFrame(liveFrame, liveFrame.parentElement)).observe(liveFrame.parentElement);
+  }
 }
 let ready = false;
 let playing = false;
@@ -239,7 +242,7 @@ function drawTimeline() {
     chapter.node = scene;
   });
   scrub.setAttribute('aria-valuemin', '0');
-  scrub.setAttribute('aria-valuemax', String(duration));
+  scrub.setAttribute('aria-valuemax', String(lastFrame));
   find('duration').textContent = timecode(duration);
 }
 
@@ -256,9 +259,15 @@ function paintFrame() {
   scrub.setAttribute('aria-valuenow', String(currentFrame));
   scrub.setAttribute('aria-valuetext', time + ', ' + shot.title);
   find('playhead').style.left = percent(currentFrame) + '%';
-  if (ready && sentFrame !== currentFrame) {
+  if (ready && sentFrame !== currentFrame && (!capture || !playing)) {
     sentFrame = currentFrame;
-    preview.contentWindow.postMessage({ type: 'frame-review:seek', frame: currentFrame }, '*');
+    if (capture) {
+      // Seek inside the sample so rounding at a frame boundary can't select its neighbor.
+      capture.currentTime = (currentFrame + .5) / fps;
+      updateTransport();
+    } else {
+      preview.contentWindow.postMessage({ type: 'frame-review:seek', frame: currentFrame }, '*');
+    }
   }
   paintPins();
 }
@@ -273,7 +282,7 @@ function highlight(id) {
 }
 
 function seek(frame, preserveSelection = false) {
-  currentFrame = clamp(Math.round(frame), 0, duration);
+  currentFrame = clamp(Math.round(frame), 0, lastFrame);
   if (!preserveSelection) {
     const note = saved.notes.find(note => note.id === selected);
     if (note && note.frame !== currentFrame) highlight(null);
@@ -287,8 +296,8 @@ function updateTransport() {
   find('play-glyph').setAttribute('href', playing ? '#i-pause' : '#i-play');
   player.classList.toggle('running', playing);
   player.disabled = !ready;
-  find('open-live').disabled = !ready;
-  pinButton.disabled = !ready || !notesReady;
+  find('open-live').disabled = !ready || Boolean(capture);
+  pinButton.disabled = !ready || !notesReady || Boolean(capture?.seeking);
   find('start').disabled = !ready;
   find('prev').disabled = !ready;
   find('next').disabled = !ready;
@@ -296,16 +305,26 @@ function updateTransport() {
 }
 
 function pause() {
+  const wasPlaying = playing;
   playing = false;
   if (request !== null) cancelAnimationFrame(request);
   request = null;
+  if (capture && wasPlaying) {
+    capture.pause();
+    sentFrame = -1;
+    seek(capturePosition());
+  }
   updateTransport();
+}
+
+function capturePosition() {
+  return Math.min(lastFrame, Math.floor(capture.currentTime * fps));
 }
 
 function tick(now) {
   if (!playing) return;
-  seek(clockFrame + (now - clockStart) * fps * speed / 1000);
-  if (currentFrame === duration) pause();
+  seek(capture ? capturePosition() : clockFrame + (now - clockStart) * fps * speed / 1000);
+  if (capture ? capture.ended : currentFrame === lastFrame) pause();
   else request = requestAnimationFrame(tick);
 }
 
@@ -316,10 +335,16 @@ function togglePlay() {
     return;
   }
   stopPlacing();
-  if (currentFrame === duration) seek(0);
+  if (currentFrame === lastFrame) seek(0);
   clockFrame = currentFrame;
   clockStart = performance.now();
   playing = true;
+  if (capture) {
+    capture.playbackRate = speed;
+    capture.play().catch(error => {
+      if (error.name !== 'AbortError') showPreviewError();
+    });
+  }
   updateTransport();
   request = requestAnimationFrame(tick);
 }
@@ -365,6 +390,7 @@ find('speed').addEventListener('change', event => {
   clockStart = performance.now();
   clockFrame = currentFrame;
   speed = Number(event.target.value);
+  if (capture) capture.playbackRate = speed;
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && playing) pause();
@@ -539,7 +565,7 @@ function pinNode(note, pending = false) {
 
 function paintPins() {
   // Keep the pin visible for a few frames when the user lands close to it by dragging.
-  const nearby = playing || placing ? [] : saved.notes.filter(note => Math.abs(note.frame - currentFrame) <= 5);
+  const nearby = playing || placing || capture?.seeking ? [] : saved.notes.filter(note => Math.abs(note.frame - currentFrame) <= 5);
   const pending = draft && !draft.id && Math.abs(draft.frame - currentFrame) <= 5;
   const area = note => [note.x, note.y, note.width, note.height].join(',');
   const key = nearby.map(note => note.id).join('/') + '|' + selected + '|' + (pending ? area(draft) : '')
@@ -585,7 +611,7 @@ function stopPlacing(shouldPaint = true) {
 }
 
 function beginPin() {
-  if (!ready || !notesReady || savingNote) return;
+  if (!ready || !notesReady || savingNote || capture?.seeking) return;
   if (draft) {
     copy.focus();
     return;
@@ -657,7 +683,7 @@ async function deleteNote(note) {
 pinButton.addEventListener('click', beginPin);
 let placementStart = null;
 placement.addEventListener('pointerdown', event => {
-  if (event.button) return;
+  if (event.button || capture?.seeking) return;
   placementStart = canvasPoint(event);
   rubber = null;
   placement.setPointerCapture(event.pointerId);
@@ -672,6 +698,7 @@ placement.addEventListener('pointercancel', () => {
   paintPins();
 });
 placement.addEventListener('click', event => {
+  if (capture?.seeking) return;
   const area = rubber ?? (event.detail ? canvasPoint(event) : { x: .5, y: .5 });
   placementStart = null;
   stopPlacing(false);
@@ -798,29 +825,59 @@ const bridge = '(' + function(frameRate, lastFrame) {
   parent.postMessage({ type: 'frame-review:ready' }, '*');
 } + ')(' + fps + ',' + (duration - 1) + ');';
 
-const loadTimeout = setTimeout(showPreviewError, 5000);
 function showPreviewError() {
   ready = false;
   pause();
   find('preview-error').hidden = false;
 }
-addEventListener('message', event => {
-  if (event.source !== preview.contentWindow) return;
-  if (event.data?.type === 'frame-review:ready') {
-    clearTimeout(loadTimeout);
-    ready = true;
-    find('preview-error').hidden = true;
-    updateTransport();
-    paintFrame();
-  } else if (event.data?.type === 'frame-review:error') showPreviewError();
-});
+
+function previewReady() {
+  ready = true;
+  find('preview-error').hidden = true;
+  updateTransport();
+  paintFrame();
+}
+
 async function fetchAnimation(path) {
   const response = await fetch(versionUrl + path);
   if (!response.ok) throw new Error('Animation source could not be loaded.');
   return response.text();
 }
 
-fetchAnimation(project.hasSeparatePreview ? '/animation?preview=1' : '/animation').then(animation => {
-  if (!project.hasSeparatePreview) original = animation;
-  preview.srcdoc = animation.replace(/<\/body>/i, '<script>' + bridge + '<' + '/script></body>');
-}).catch(showPreviewError);
+if (capture) {
+  preview.hidden = true;
+  find('open-live').hidden = true;
+  capture.hidden = false;
+  capture.addEventListener('error', showPreviewError);
+  capture.addEventListener('loadeddata', () => {
+    if (Math.abs(capture.duration * fps - duration) > .5
+        || capture.videoWidth !== project.width + project.width % 2
+        || capture.videoHeight !== project.height + project.height % 2) {
+      showPreviewError();
+      return;
+    }
+    // The encoder pads odd dimensions. Clip that last row or column to the actual viewport.
+    find('stage').classList.add('captured');
+    capture.style.width = capture.videoWidth / project.width * 100 + '%';
+    capture.style.height = capture.videoHeight / project.height * 100 + '%';
+    previewReady();
+  }, { once: true });
+  capture.addEventListener('seeked', () => {
+    updateTransport();
+    paintPins();
+  });
+  capture.src = versionUrl + '/capture.mp4';
+} else {
+  const loadTimeout = setTimeout(showPreviewError, 5000);
+  addEventListener('message', event => {
+    if (event.source !== preview.contentWindow) return;
+    if (event.data?.type === 'frame-review:ready') {
+      clearTimeout(loadTimeout);
+      previewReady();
+    } else if (event.data?.type === 'frame-review:error') showPreviewError();
+  });
+  fetchAnimation(project.hasSeparatePreview ? '/animation?preview=1' : '/animation').then(animation => {
+    if (!project.hasSeparatePreview) original = animation;
+    preview.srcdoc = animation.replace(/<\/body>/i, '<script>' + bridge + '<' + '/script></body>');
+  }).catch(showPreviewError);
+}

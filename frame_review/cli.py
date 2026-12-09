@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -124,20 +125,42 @@ def push_draft(html_path: str, manifest_path: str, asset_paths: list[str] | None
         if asset.name in assets:
             raise ValueError(f"Asset filenames must be unique: {asset.name}")
         assets[asset.name] = base64.b64encode(asset.read_bytes()).decode()
-    origin = BASE_URL
-    path = f"/api/bits/{quote(project_id, safe='')}/revisions" if project_id else "/api/versions"
-    if upload_url:
-        link = urlsplit(upload_url)
-        if not link.path.startswith("/api/uploads/") or link.query or link.fragment:
-            raise ValueError("Use the uploadUrl returned by start_upload.")
-        origin, path = f"{link.scheme}://{link.netloc}", link.path
-    result = request(path, {
+    return send_revision({
         "manifest": manifest,
         "animation": source.read_text(encoding="utf-8"),
         "assets": assets,
         "activate": activate,
         "requestId": request_id,
-    }, origin)
+    }, project_id, upload_url)
+
+
+def push_capture(directory: str, project_id: str | None = None, upload_url: str | None = None,
+                 request_id: str | None = None) -> dict[str, Any]:
+    """Upload the recorder's manifest and MP4 as an immutable review revision."""
+    if not (project_id or upload_url):
+        raise ValueError("Set --project for local review or --upload-url for hosted review.")
+    folder = Path(directory).expanduser()
+    manifest_bytes = (folder / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    if not isinstance(manifest, dict):
+        raise ValueError("The capture manifest must be a JSON object.")
+    video = (folder / "capture.mp4").read_bytes()
+    fingerprint = sha256(manifest_bytes)
+    fingerprint.update(video)
+    return send_revision({"manifest": manifest, "capture": base64.b64encode(video).decode(),
+                          "requestId": request_id or fingerprint.hexdigest()}, project_id, upload_url)
+
+
+def send_revision(body, project_id, upload_url):
+    origin = BASE_URL
+    path = f"/api/bits/{quote(project_id, safe='')}/revisions" if project_id else "/api/versions"
+    if upload_url:
+        link = urlsplit(upload_url)
+        if (not link.path.startswith("/api/uploads/") or link.query or link.fragment
+                or link.username or link.password):
+            raise ValueError("Use the uploadUrl returned by start_upload.")
+        origin, path = f"{link.scheme}://{link.netloc}", link.path
+    result = request(path, body, origin)
     result["reviewUrl"] = origin + result["reviewPath"]
     result["projectUrl"] = origin + result["projectPath"]
     return result
@@ -192,13 +215,19 @@ def main():
     push.add_argument("--project", dest="project_id")
     push.add_argument("--request-id")
     push.add_argument("--upload-url", help="Single-use link from the hosted start_upload tool")
+    capture = commands.add_parser("push-capture", help="Upload a recorded walkthrough from disk")
+    capture.add_argument("directory")
+    destination = capture.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--project", dest="project_id")
+    destination.add_argument("--upload-url", help="Single-use link from the hosted start_upload tool")
+    capture.add_argument("--request-id")
     args = vars(parser.parse_args())
     action = args.pop("action")
     if action == "serve":
         serve()
         return
     handlers = {"list-versions": list_versions, "get-notes": get_notes, "add-note": add_note,
-                "edit-note": edit_note, "push-draft": push_draft, "list-projects": list_projects,
+                "edit-note": edit_note, "push-draft": push_draft, "push-capture": push_capture, "list-projects": list_projects,
                 "create-project": create_project, "list-revisions": list_revisions}
     try:
         print(json.dumps(handlers[action](**args), indent=2))

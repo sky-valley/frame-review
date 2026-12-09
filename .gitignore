@@ -16,3 +16,6 @@ __pycache__/
 *.tgz
 build/
 dist/
+
+/capture/node_modules/
+/review/

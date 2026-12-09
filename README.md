@@ -34,6 +34,22 @@ A draft that is too large to pass as a tool argument can be uploaded from disk. 
 uv run --locked python -m frame_review.cli push-draft draft.html draft.json --upload-url "$UPLOAD_URL"
 ```
 
+## Record an interactive draft
+
+Ask your coding agent to send the draft to Frame Review and have it follow the [Frame Review skill](.agents/skills/frame-review/SKILL.md). The recorder uses the draft's existing browser controls. Keep the walkthrough and generated capture alongside the bit's publish folder.
+
+With Node.js 22 or newer and FFmpeg with libx264, try the sample from a Frame Review checkout:
+
+```sh
+npm ci --prefix capture
+npm exec --prefix capture -- playwright install chromium
+node capture/record.mjs --content examples/capture-demo --walkthrough examples/capture-walkthrough.mjs --out review/take-1
+uv run --locked python -m frame_review.cli create-project moon "Move the moon"
+uv run --locked python -m frame_review.cli push-capture review/take-1 --project moon
+```
+
+For hosted review, call `start_upload` after recording and use `push-capture review/take-1 --upload-url "$UPLOAD_URL"`. Open the returned revision to scrub the real walkthrough and pin notes. Record a new take for each draft update and keep using the same project. The [capture guide](.agents/skills/frame-review/references/capture.md) covers the walkthrough helpers and revision workflow.
+
 ## Host it
 
 Build with `docker build -t frame-review .`. Mount a persistent directory at `/data` and publish port `8080` behind HTTPS. Keep the database, revision assets, and encrypted OAuth state together when making backups.
