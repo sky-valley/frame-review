@@ -25,7 +25,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 
-from . import identity, storage as review
+from . import identity, live, storage as review
 from .storage import RequestError
 
 ORIGIN = identity.ORIGIN
@@ -34,7 +34,7 @@ LOCAL_HOST = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?\Z")
 mcp = FastMCP("Frame Review", auth=identity.mcp_provider,
               instructions=("Create a bit with create_project and upload it with push_draft. When the draft is too large "
                             "to pass as a tool argument, call start_upload and send it from disk. For an interactive draft, "
-                            "follow the walkthrough capture guide at https://github.com/sky-valley/frame-review#record-an-interactive-draft. "
+                            "follow the Frame Review skill at https://github.com/sky-valley/frame-review#review-a-live-draft. "
                             "Use its bit URL for the "
                             "latest draft and the exact revision for pinned notes. The connected Google account owns the bits it creates."))
 UPLOAD_LINK_SECONDS = 600
@@ -96,7 +96,7 @@ async def push_draft(project_id: str, animation: str, fps: int, duration: int,
 
 @mcp.tool()
 async def start_upload(project_id: str) -> dict[str, Any]:
-    """Get a single-use link for uploading an HTML draft or a recorded walkthrough from disk. Within ten minutes, run the Frame Review CLI push-draft or push-capture command with --upload-url. Keep the link private. The JSON upload requires a manifest and either animation HTML with optional assets, or a base64 MP4 capture with the recorder's manifest. Reuse requestId across retries."""
+    """Get a single-use link for uploading from disk. Within ten minutes, run push-draft, push-capture, or push-live with --upload-url. For push-live, pass the unchanged content directory and its generated companion.json. Keep the link private. Reuse requestId across retries."""
     try:
         actor = await identity.mcp_actor()
         await run_in_threadpool(review.require_owner, project_id, actor)
@@ -266,9 +266,35 @@ async def upload_api(request):
 
 def animation(request):
     manifest, folder = review.load_version(request.path_params["version_id"])
-    if manifest.get("capture"):
-        raise RequestError(404, "This revision uses a captured walkthrough.")
+    if manifest.get("capture") or manifest.get("live"):
+        raise RequestError(404, "This revision has no seekable HTML animation.")
     return PlainTextResponse(review.animation_document(manifest, folder, preview=request.query_params.get("preview") == "1"))
+
+
+def live_companion(request):
+    manifest, folder = review.load_version(request.path_params["version_id"])
+    if not manifest.get("live"):
+        raise RequestError(404, "This revision has no live walkthrough.")
+    return FileResponse(folder / live.COMPANION, media_type="application/json")
+
+
+def live_bundle(request):
+    version_id = request.path_params["version_id"]
+    manifest, folder = review.load_version(version_id)
+    name = request.path_params["path"]
+    if not manifest.get("live"):
+        raise RequestError(404, "This revision has no live bundle.")
+    prefix = f"/api/versions/{version_id}/live/"
+    origin = ORIGIN or f"http://{request.headers['host'].lower()}"
+    headers = {"Access-Control-Allow-Origin": "null",
+               "Content-Security-Policy": live.bundle_policy(origin + prefix)}
+    if name == live.RUNTIME:
+        return FileResponse(review.STATIC / live.RUNTIME, media_type="text/javascript", headers=headers)
+    if not live.valid_path(name) or not (file := folder / "bundle" / name).is_file():
+        raise RequestError(404, "Live draft file was not found.")
+    if name == manifest["sourcePath"]:
+        return HTMLResponse(live.review_document(file.read_bytes(), prefix + live.RUNTIME), headers=headers)
+    return FileResponse(file, media_type=live.MIME.get(file.suffix.lower(), "application/octet-stream"), headers=headers)
 
 
 def capture(request):
@@ -327,7 +353,9 @@ class RequestPolicy:
         # verifies the form against a short-lived transaction and an HttpOnly cookie.
         oauth_consent = (scope["path"] == "/consent" and scope["method"] == "POST" and origin == "null"
                          and headers.get("sec-fetch-site") in {None, "same-origin"})
-        if not allowed_host or (origin and origin != (ORIGIN or f"http://{host}") and not oauth_consent):
+        sandbox_asset = (origin == "null" and scope["method"] in {"GET", "HEAD"}
+                         and re.fullmatch(r"/api/versions/[a-z0-9.-]+/live/.+", scope["path"]))
+        if not allowed_host or (origin and origin != (ORIGIN or f"http://{host}") and not (oauth_consent or sandbox_asset)):
             await error_response(403, "Use the configured Frame Review origin.")(scope, receive, send)
             return
         async def send_response(message):
@@ -367,6 +395,8 @@ app = Starlette(lifespan=lifespan,
                         Route("/api/uploads/{token}", upload_api, methods=["POST"]),
                         Route("/api/versions/{version_id}/animation", animation),
                         Route("/api/versions/{version_id}/capture.mp4", capture),
+                        Route("/api/versions/{version_id}/companion.json", live_companion),
+                        Route("/api/versions/{version_id}/live/{path:path}", live_bundle),
                         Route("/api/versions/{version_id}/notes", notes_api, methods=["GET", "POST"]),
                         Mount("/", app=mcp_http)],
                 exception_handlers={RequestError: request_error, sqlite3.OperationalError: database_error,

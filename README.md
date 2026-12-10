@@ -34,6 +34,20 @@ A draft that is too large to pass as a tool argument can be uploaded from disk. 
 uv run --locked python -m frame_review.cli push-draft draft.html draft.json --upload-url "$UPLOAD_URL"
 ```
 
+## Review a live draft
+
+Upload the original bit bundle with a separate, revision-bound walkthrough companion. The timeline replays the bit's inputs at the recorded viewport. Open a pin to restore its state, then use the draft's controls directly. Scrubbing or reopening a pin returns to the scripted walkthrough.
+
+```sh
+npm ci --prefix capture
+npm exec --prefix capture -- playwright install chromium
+node capture/record-live.mjs --content examples/capture-demo --walkthrough examples/live-walkthrough.mjs --out review/moon/companion.json
+uv run --locked python -m frame_review.cli create-project live-moon "Move the moon"
+uv run --locked python -m frame_review.cli push-live examples/capture-demo review/moon/companion.json --project live-moon
+```
+
+For hosted review, call `start_upload` and pass its URL as `--upload-url`. The [live walkthrough guide](.agents/skills/frame-review/references/live.md) shows how to script gestures, check state, and verify pins after a reload.
+
 ## Record an interactive draft
 
 Ask your coding agent to send the draft to Frame Review and have it follow the [Frame Review skill](.agents/skills/frame-review/SKILL.md). The recorder uses the draft's existing browser controls. Keep the walkthrough and generated capture alongside the bit's publish folder.

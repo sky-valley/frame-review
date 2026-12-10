@@ -14,6 +14,8 @@ from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
 
+from . import live
+
 BASE_URL = os.environ.get("FRAME_REVIEW_URL", "http://127.0.0.1:8080").rstrip("/")
 
 
@@ -151,6 +153,21 @@ def push_capture(directory: str, project_id: str | None = None, upload_url: str 
                           "requestId": request_id or fingerprint.hexdigest()}, project_id, upload_url)
 
 
+def push_live(content: str, companion: str, project_id: str | None = None,
+              upload_url: str | None = None, request_id: str | None = None) -> dict[str, Any]:
+    """Upload an unchanged bit bundle with the companion generated for it."""
+    files = live.read_bundle(Path(content).expanduser().resolve(strict=True))
+    walkthrough = json.loads(Path(companion).expanduser().read_text(encoding="utf-8"))
+    if not isinstance(walkthrough, dict) or walkthrough.get("sourceDigest") != live.source_digest(files):
+        raise ValueError("The walkthrough was generated for a different bundle. Regenerate it from these exact draft files.")
+    manifest = {key: walkthrough.get(key) for key in ("sourcePath", "fps", "duration", "width", "height", "chapters")}
+    fingerprint = sha256(json.dumps(walkthrough, sort_keys=True).encode()).hexdigest()
+    body = {"manifest": manifest, "requestId": request_id or fingerprint,
+            "live": {"bundle": {path: base64.b64encode(data).decode() for path, data in files.items()},
+                     "companion": walkthrough}}
+    return send_revision(body, project_id, upload_url)
+
+
 def send_revision(body, project_id, upload_url):
     origin = BASE_URL
     path = f"/api/bits/{quote(project_id, safe='')}/revisions" if project_id else "/api/versions"
@@ -221,6 +238,13 @@ def main():
     destination.add_argument("--project", dest="project_id")
     destination.add_argument("--upload-url", help="Single-use link from the hosted start_upload tool")
     capture.add_argument("--request-id")
+    walkthrough = commands.add_parser("push-live", help="Upload a bit bundle and its live walkthrough companion")
+    walkthrough.add_argument("content")
+    walkthrough.add_argument("companion")
+    destination = walkthrough.add_mutually_exclusive_group(required=True)
+    destination.add_argument("--project", dest="project_id")
+    destination.add_argument("--upload-url", help="Single-use link from the hosted start_upload tool")
+    walkthrough.add_argument("--request-id")
     args = vars(parser.parse_args())
     action = args.pop("action")
     if action == "serve":
@@ -228,7 +252,7 @@ def main():
         return
     handlers = {"list-versions": list_versions, "get-notes": get_notes, "add-note": add_note,
                 "edit-note": edit_note, "push-draft": push_draft, "push-capture": push_capture, "list-projects": list_projects,
-                "create-project": create_project, "list-revisions": list_revisions}
+                "create-project": create_project, "list-revisions": list_revisions, "push-live": push_live}
     try:
         print(json.dumps(handlers[action](**args), indent=2))
     except (OSError, ValueError, RuntimeError) as error:
