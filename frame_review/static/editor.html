@@ -38,7 +38,7 @@
     <section class="preview" aria-label="Animation preview">
       <div class="preview-bar">
         <div class="preview-label"><span class="indicator"></span><h2>Preview</h2><span id="current-shot">Opening</span></div>
-        <span class="format-label" id="format-label">2:3</span>
+        <div class="preview-meta"><span id="live-status" role="status" hidden></span><span class="format-label" id="format-label">2:3</span></div>
       </div>
       <div class="theater" id="theater">
         <div class="stage" id="stage">
@@ -48,7 +48,7 @@
             <button id="placement" type="button" hidden aria-label="Place note pin. Click a spot, drag to box an area, or press Enter to place a pin in the center."></button>
             <div id="canvas-pins"></div>
           </div>
-          <div class="preview-error" id="preview-error" hidden>Couldn’t load the preview. Reload this page to try again.</div>
+          <div class="preview-error" id="preview-error" role="alert" hidden>Couldn’t load the preview. Reload this page to try again.</div>
         </div>
       </div>
       <div class="preview-footer">

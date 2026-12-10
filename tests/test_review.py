@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
-from frame_review import cli, storage, webapp
+from frame_review import cli, live, storage, webapp
 from frame_review.webapp import app
 
 
@@ -23,6 +23,54 @@ class ReviewTests(unittest.TestCase):
         self.data = Path(directory)
         self.enterContext(patch.multiple(storage, DATA=self.data, DATABASE=self.data / "review.sqlite3"))
         storage.initialize()
+
+    def test_live_revision_verifies_the_bundle_and_keeps_its_companion_and_pins(self):
+        raw = {
+            "index.html": b'<!doctype html><html><head><script src="app/main.mjs" type="module"></script></head></html>',
+            "app/main.mjs": b"document.body.textContent = 'ready';",
+        }
+        bundle = {path: base64.b64encode(data).decode() for path, data in raw.items()}
+        manifest = {"fps": 30, "duration": 60, "width": 390, "height": 693, "sourcePath": "index.html",
+                    "chapters": [{"frame": 0, "title": "Open"}]}
+        companion = dict(manifest, schema=1, sourceDigest=live.source_digest(raw),
+                         probes=[{"selector": "body", "read": "text"}],
+                         events=[[10, [{"type": "click", "selector": "button"}]]],
+                         checkpoints=[[0, '[[],[],[["ready"]]]']])
+        body = dict(manifest=manifest, live=dict(bundle=bundle, companion=companion), requestId="exact-bundle")
+        with TestClient(app, base_url="http://localhost:8080") as client:
+            client.post("/api/bits", json={"id": "live", "title": "Live draft"})
+            uploads = "/api/bits/live/revisions"
+            mismatch = dict(bundle, **{"app/main.mjs": base64.b64encode(b"changed").decode()})
+            rejected = client.post(uploads, json=dict(body, live=dict(body["live"], bundle=mismatch)))
+            self.assertEqual(rejected.status_code, 400)
+            self.assertIn("different bundle", rejected.json()["error"])
+            for bad_bundle in (dict(bundle, **{"../outside": ""}), dict(bundle, app="")):
+                self.assertEqual(client.post(uploads, json=dict(body, live=dict(body["live"], bundle=bad_bundle))).status_code, 400)
+            self.assertEqual(client.post(uploads, json=dict(body, manifest=dict(manifest, duration=61))).status_code, 400)
+            self.assertEqual(client.post(uploads, json=body).status_code, 201)
+            retry = client.post(uploads, json=body)
+            self.assertFalse(retry.json()["created"])
+            first = "/api/versions/live.v1"
+            self.assertEqual(client.get(first + "/companion.json").json(), companion)
+            entry = client.get(first + "/live/index.html")
+            self.assertIn("sandbox allow-scripts", entry.headers["Content-Security-Policy"])
+            self.assertTrue(entry.content.startswith(b"<!doctype html>"))
+            self.assertLess(entry.text.index(live.RUNTIME), entry.text.index("app/main.mjs"))
+            module = client.get(first + "/live/app/main.mjs", headers={"Origin": "null"})
+            self.assertEqual(module.content, raw["app/main.mjs"])
+            self.assertEqual(module.headers["Access-Control-Allow-Origin"], "null")
+            self.assertEqual(client.get(first + "/animation").status_code, 404)
+            self.assertEqual(client.get(first + "/capture.mp4").status_code, 404)
+            self.assertEqual(client.get(first + "/live/%2e%2e/manifest.json").status_code, 404)
+            note = {"operation": "create", "note": {"id": "pin", "frame": 59, "x": .5, "y": .5, "text": "Final state"}}
+            self.assertEqual(client.post(first + "/notes", json=note, headers={"Origin": "null"}).status_code, 403)
+            self.assertEqual(client.post(first + "/notes", json=note).json()["note"]["frame"], 59)
+            note["note"].update(id="outside", frame=60)
+            self.assertEqual(client.post(first + "/notes", json=note).status_code, 400)
+            self.assertEqual(client.post(uploads, json=DRAFT).status_code, 201)
+            self.assertIn('"live":true', client.get(retry.json()["reviewPath"]).text)
+            self.assertEqual(client.get(first + "/notes").json()["notes"][0]["text"], "Final state")
+            self.assertEqual(client.get("/api/versions/live.v2/companion.json").status_code, 404)
 
     def test_capture_revisions_support_ranges_and_keep_pins_on_their_frames(self):
         # Minimal top-level MP4 boxes. Actual encoded frames are exercised in the browser check.

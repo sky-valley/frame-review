@@ -12,6 +12,8 @@ import re
 import sqlite3
 from tempfile import TemporaryDirectory
 
+from . import live
+
 STATIC = Path(__file__).with_name("static")
 DATA = Path(os.environ.get("FRAME_REVIEW_DATA", ".frame-review"))
 DATABASE = DATA / "frame-review.sqlite3"
@@ -247,11 +249,18 @@ def make_draft(body, id_pattern):
     manifest = body.get("manifest")
     animation = body.get("animation")
     capture = body.get("capture")
+    walkthrough = body.get("live")
     encoded_assets = body.get("assets", {})
     activate = body.get("activate", False)
     if not isinstance(manifest, dict) or not isinstance(encoded_assets, dict):
         raise RequestError(400, "A draft requires a manifest and named assets.")
-    if capture is not None:
+    if walkthrough is not None:
+        if id_pattern is VERSION_ID:
+            raise RequestError(400, "Upload a live walkthrough to a bit project.")
+        if capture is not None or animation is not None or encoded_assets:
+            raise RequestError(400, "Send the live bundle and companion as a single draft.")
+        files = {}
+    elif capture is not None:
         if animation is not None or encoded_assets or not isinstance(capture, str):
             raise RequestError(400, "Send a base64 MP4 capture or animation HTML with its assets.")
         files = capture_files(capture)
@@ -275,6 +284,8 @@ def make_draft(body, id_pattern):
     if shape and (len(shape) != 2 or not all(type(side) is int and 1 <= side <= 10_000 for side in shape.values())
                   or not 1 / 4 <= shape["width"] / shape["height"] <= 4):
         raise RequestError(400, "Set the canvas width and height as whole numbers, no more than four to one.")
+    if walkthrough is not None and (not shape or manifest["duration"] > live.MAX_FRAMES):
+        raise RequestError(400, f"A live walkthrough needs its viewport and up to {live.MAX_FRAMES} frames.")
     source_digest = manifest.get("sourceDigest")
     if capture is not None and (not shape or not isinstance(source_digest, str)
                                 or not re.fullmatch(r"[0-9a-f]{64}", source_digest)):
@@ -309,6 +320,12 @@ def make_draft(body, id_pattern):
     metadata = dict(version_info(manifest), start=start, chapters=chapters, assets=sorted(encoded_assets), **shape)
     if capture is not None:
         metadata.update(capture=True, sourceDigest=source_digest)
+    if walkthrough is not None:
+        try:
+            files = live.package_live(walkthrough, metadata)
+        except ValueError as error:
+            raise RequestError(400, str(error)) from None
+        metadata.update(live=True, sourceDigest=walkthrough["companion"]["sourceDigest"])
     files["manifest.json"] = json.dumps(metadata, sort_keys=True).encode()
     return metadata, files, activate
 
@@ -363,7 +380,9 @@ def push_draft(project_id, body, legacy=False, actor=None):
                     package = Path(staging) / "package"
                     (package / "assets").mkdir(parents=True)
                     for name, contents in files.items():
-                        (package / name).write_bytes(contents)
+                        path = package / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(contents)
                     package.rename(target)
             insert_revision(db, project_id, manifest, storage_key, fingerprint, request_id)
         else:
@@ -433,7 +452,7 @@ def clean_creation(note, manifest):
         raise RequestError(400, "Invalid note.")
     frame = note.get("frame")
     x, y = note.get("x"), note.get("y")
-    last_frame = manifest["duration"] - int(bool(manifest.get("capture")))
+    last_frame = manifest["duration"] - int(bool(manifest.get("capture") or manifest.get("live")))
     if type(frame) is not int or not 0 <= frame <= last_frame:
         raise RequestError(400, "The note is outside this version's timeline.")
     if not all(type(value) in (int, float) and 0 <= value <= 1 and math.isfinite(value)

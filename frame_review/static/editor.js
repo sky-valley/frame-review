@@ -16,9 +16,10 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const percent = frame => frame / duration * 100;
 const track = find('tracks');
 const scrub = find('seek-control');
-const preview = find('preview-frame');
+let preview = find('preview-frame');
+const live = project.live ? { frame: -1, requested: null, connected: false, status: 'loading' } : null;
 const capture = project.capture ? find('capture-frame') : null;
-const lastFrame = capture ? duration - 1 : duration;
+const lastFrame = capture || live ? duration - 1 : duration;
 const player = find('play');
 const pinButton = find('pin-button');
 const placement = find('placement');
@@ -36,7 +37,7 @@ let original;
 let currentFrame = clamp(project.start, 0, lastFrame);
 // A draft that gives its design size in pixels is drawn at that size and scaled to fit,
 // so fixed-size text keeps its proportions. Small numbers such as 9 by 16 only set the shape.
-const designed = project.width >= 100 && project.height >= 100;
+const designed = Boolean(live) || project.width >= 100 && project.height >= 100;
 function fitFrame(frame, box) {
   if (!designed || !box.clientWidth || !box.clientHeight) return;
   const scale = Math.min(box.clientWidth / project.width, box.clientHeight / project.height);
@@ -265,6 +266,8 @@ function paintFrame() {
       // Seek inside the sample so rounding at a frame boundary can't select its neighbor.
       capture.currentTime = (currentFrame + .5) / fps;
       updateTransport();
+    } else if (live) {
+      restoreLiveFrame();
     } else {
       preview.contentWindow.postMessage({ type: 'frame-review:seek', frame: currentFrame }, '*');
     }
@@ -297,7 +300,8 @@ function updateTransport() {
   player.classList.toggle('running', playing);
   player.disabled = !ready;
   find('open-live').disabled = !ready || Boolean(capture);
-  pinButton.disabled = !ready || !notesReady || Boolean(capture?.seeking);
+  pinButton.disabled = !ready || !notesReady || Boolean(capture?.seeking) || liveUnavailable();
+  if (live) updateLiveControls();
   find('start').disabled = !ready;
   find('prev').disabled = !ready;
   find('next').disabled = !ready;
@@ -336,6 +340,7 @@ function togglePlay() {
   }
   stopPlacing();
   if (currentFrame === lastFrame) seek(0);
+  if (live) restoreLiveFrame();
   clockFrame = currentFrame;
   clockStart = performance.now();
   playing = true;
@@ -354,11 +359,13 @@ function moveTo(frame) {
   pause();
   stopPlacing();
   seek(frame);
+  if (live) restoreLiveFrame();
 }
 
 function scrubAt(clientX) {
   const rect = track.getBoundingClientRect();
   seek((clientX - rect.left) / rect.width * duration);
+  if (live) restoreLiveFrame();
 }
 
 scrub.addEventListener('pointerdown', event => {
@@ -565,7 +572,7 @@ function pinNode(note, pending = false) {
 
 function paintPins() {
   // Keep the pin visible for a few frames when the user lands close to it by dragging.
-  const nearby = playing || placing || capture?.seeking ? [] : saved.notes.filter(note => Math.abs(note.frame - currentFrame) <= 5);
+  const nearby = playing || placing || capture?.seeking || liveUnavailable() ? [] : saved.notes.filter(note => Math.abs(note.frame - currentFrame) <= 5);
   const pending = draft && !draft.id && Math.abs(draft.frame - currentFrame) <= 5;
   const area = note => [note.x, note.y, note.width, note.height].join(',');
   const key = nearby.map(note => note.id).join('/') + '|' + selected + '|' + (pending ? area(draft) : '')
@@ -593,6 +600,7 @@ function jumpTo(note, focusNote = false) {
   stopPlacing();
   highlight(note.id);
   seek(note.frame, true);
+  if (live) restoreLiveFrame();
   const row = noteRows.get(note.id);
   if (focusNote) {
     row?.querySelector('.note-jump').focus({ preventScroll: true });
@@ -611,7 +619,7 @@ function stopPlacing(shouldPaint = true) {
 }
 
 function beginPin() {
-  if (!ready || !notesReady || savingNote || capture?.seeking) return;
+  if (!ready || !notesReady || savingNote || capture?.seeking || liveUnavailable()) return;
   if (draft) {
     copy.focus();
     return;
@@ -683,7 +691,7 @@ async function deleteNote(note) {
 pinButton.addEventListener('click', beginPin);
 let placementStart = null;
 placement.addEventListener('pointerdown', event => {
-  if (event.button || capture?.seeking) return;
+  if (event.button || capture?.seeking || liveUnavailable()) return;
   placementStart = canvasPoint(event);
   rubber = null;
   placement.setPointerCapture(event.pointerId);
@@ -698,7 +706,7 @@ placement.addEventListener('pointercancel', () => {
   paintPins();
 });
 placement.addEventListener('click', event => {
-  if (capture?.seeking) return;
+  if (capture?.seeking || liveUnavailable()) return;
   const area = rubber ?? (event.detail ? canvasPoint(event) : { x: .5, y: .5 });
   placementStart = null;
   stopPlacing(false);
@@ -748,6 +756,10 @@ find('undo-delete').addEventListener('click', async () => {
 find('open-live').addEventListener('click', async () => {
   pause();
   stopPlacing();
+  if (live) {
+    restoreLiveFrame();
+    return;
+  }
   liveDialog.showModal();
   find('close-live').focus();
   try {
@@ -844,7 +856,139 @@ async function fetchAnimation(path) {
   return response.text();
 }
 
-if (capture) {
+function liveUnavailable() {
+  return live && (live.status !== 'restored' || live.frame !== currentFrame);
+}
+
+function updateLiveControls() {
+  const available = !liveUnavailable() || live.status === 'exploring';
+  const usable = available && !playing;
+  if (preview.inert === usable) {
+    preview.inert = !usable;
+    if (usable) preview.contentWindow.postMessage({ type: 'frame-review:live:unlock', frame: live.frame }, '*');
+  }
+  preview.tabIndex = usable ? 0 : -1;
+  const reset = find('open-live');
+  reset.hidden = live.status !== 'exploring' && live.status !== 'error';
+  const label = live.status === 'error' ? 'Retry replay' : 'Return to walkthrough';
+  reset.querySelector('span').textContent = label;
+  reset.title = label;
+  const status = find('live-status');
+  const message = live.status === 'exploring' ? 'Exploring live draft'
+    : live.status === 'error' ? 'Replay failed'
+    : available ? 'Live draft' : 'Restoring…';
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function liveFailure(detail) {
+  clearTimeout(live.timeout);
+  live.requested = null;
+  live.status = 'error';
+  const error = find('preview-error');
+  const note = saved.notes.find(note => note.id === selected);
+  const at = note ? 'note ' + note.number + ' at ' : '';
+  error.textContent = 'Couldn’t restore ' + at + timecode(currentFrame) + '. ' + detail;
+  error.hidden = false;
+  pause();
+  paintPins();
+}
+
+function mountLive() {
+  clearTimeout(live.timeout);
+  live.status = 'loading';
+  live.connected = false;
+  find('preview-error').hidden = true;
+  live.frame = -1;
+  live.requested = null;
+  const frame = preview.cloneNode(false);
+  frame.inert = true;
+  frame.src = versionUrl + '/live/' + project.sourcePath.split('/').map(encodeURIComponent).join('/');
+  let loaded = false;
+  frame.addEventListener('load', () => {
+    if (frame !== preview) return;
+    if (loaded) liveFailure('The draft navigated away from the walkthrough.');
+    loaded = true;
+  });
+  preview.replaceWith(frame);
+  preview = frame;
+  // Preserve the design viewport before the draft runs any scripts.
+  fitFrame(preview, find('stage'));
+  live.timeout = setTimeout(() => liveFailure('The draft did not finish loading.'), 10000);
+}
+
+function restoreLiveFrame() {
+  if (!live.walkthrough) {
+    if (live.status === 'error') loadLive();
+    updateTransport();
+    return;
+  }
+  if (live.requested !== null) return;
+  if (live.status === 'exploring' || live.status === 'error' || live.frame > currentFrame) mountLive();
+  if (!live.connected || live.frame === currentFrame) {
+    updateTransport();
+    return;
+  }
+  live.status = 'restoring';
+  find('preview-error').hidden = true;
+  const id = live.requested = (live.sequence ?? 0) + 1;
+  live.sequence = id;
+  preview.contentWindow.postMessage({ type: 'frame-review:live:seek', id, frame: currentFrame,
+    walkthrough: live.frame < 0 ? live.walkthrough : undefined }, '*');
+  clearTimeout(live.timeout);
+  live.timeout = setTimeout(() => liveFailure('The draft did not finish replaying.'), 10000);
+  updateTransport();
+}
+
+async function loadLive() {
+  live.status = 'loading';
+  find('preview-error').hidden = true;
+  updateTransport();
+  try {
+    const response = await fetch(versionUrl + '/companion.json', { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error('Could not load the walkthrough companion.');
+    const walkthrough = await response.json();
+    if (walkthrough.schema !== 1 || walkthrough.sourceDigest !== project.sourceDigest) {
+      throw new Error('The walkthrough does not match this draft revision.');
+    }
+    live.walkthrough = walkthrough;
+    mountLive();
+  } catch (error) {
+    liveFailure(error.message);
+  }
+}
+
+if (live) {
+  preview.title = 'Live draft';
+  find('stage').classList.add('live-preview');
+  find('live-status').hidden = false;
+  addEventListener('message', event => {
+    if (event.source !== preview.contentWindow || event.origin !== 'null') return;
+    const data = event.data;
+    if (data?.type === 'frame-review:live:ready' && live.status === 'loading') {
+      clearTimeout(live.timeout);
+      live.connected = true;
+      restoreLiveFrame();
+    } else if (data?.type === 'frame-review:live:exploring' && live.status === 'restored') {
+      live.status = 'exploring';
+      stopPlacing();
+      updateTransport();
+      paintPins();
+    } else if (live.requested !== null && data?.id === live.requested) {
+      if (data.type === 'frame-review:live:error') {
+        liveFailure(data.detail);
+      } else if (data.type === 'frame-review:live:restored') {
+        clearTimeout(live.timeout);
+        live.requested = null;
+        live.status = 'restored';
+        live.frame = data.frame;
+        restoreLiveFrame();
+        paintPins();
+      }
+    }
+  });
+  ready = true;
+  loadLive();
+} else if (capture) {
   preview.hidden = true;
   find('open-live').hidden = true;
   capture.hidden = false;
