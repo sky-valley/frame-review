@@ -29,7 +29,8 @@ class ReviewTests(unittest.TestCase):
         def box(kind, data):
             return (8 + len(data)).to_bytes(4) + kind + data
 
-        video = box(b"ftyp", b"isom\0\0\0\0isom") + box(b"moov", b"metadata") + box(b"mdat", b"samples")
+        header = box(b"ftyp", b"isom\0\0\0\0isom") + box(b"moov", b"metadata")
+        video = header + box(b"mdat", b"samples")
         manifest = dict(DRAFT["manifest"], width=390, height=693, sourceDigest="a" * 64,
                         chapters=[{"frame": 0, "title": "Open"}, {"frame": 15, "title": "Drag"}])
         body = {"manifest": manifest, "capture": base64.b64encode(video).decode(), "requestId": "first"}
@@ -49,6 +50,16 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(partial.headers["Content-Range"], f"bytes 4-7/{len(video)}")
             self.assertEqual(partial.headers["Content-Type"], "video/mp4")
             self.assertEqual(client.head(first + "/capture.mp4").headers["Accept-Ranges"], "bytes")
+            playback_url = first + "/capture.mp4?playback=1"
+            self.assertEqual(client.get(playback_url).content, video)
+            _, folder = storage.load_version("moon.v1")
+            playback = header + box(b"mdat", b"different samples")
+            (folder / "playback.mp4").write_bytes(playback)
+            partial = client.get(playback_url, headers={"Range": "bytes=-7"})
+            self.assertEqual((partial.status_code, partial.content), (206, b"samples"))
+            self.assertEqual(partial.headers["Content-Range"], f"bytes {len(playback) - 7}-{len(playback) - 1}/{len(playback)}")
+            self.assertEqual(client.get(playback_url).content, playback)
+            self.assertEqual(client.get(first + "/capture.mp4").content, video)
             self.assertEqual(client.get(first + "/animation").status_code, 404)
             note = {"operation": "create", "note": {"id": "pin", "frame": 119, "x": .5, "y": .5, "text": "Last frame"}}
             saved = client.post(first + "/notes", json=note)

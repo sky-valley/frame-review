@@ -866,7 +866,7 @@ if (capture) {
     updateTransport();
     paintPins();
   });
-  capture.src = versionUrl + '/capture.mp4';
+  capture.src = versionUrl + '/capture.mp4?playback=1';
 } else {
   const loadTimeout = setTimeout(showPreviewError, 5000);
   addEventListener('message', event => {
