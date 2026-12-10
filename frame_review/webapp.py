@@ -275,6 +275,10 @@ def capture(request):
     manifest, folder = review.load_version(request.path_params["version_id"])
     if not manifest.get("capture"):
         raise RequestError(404, "This revision has no captured walkthrough.")
+    if request.query_params.get("playback") == "1":
+        playback = folder / "playback.mp4"
+        if playback.is_file():
+            return FileResponse(playback, media_type="video/mp4")
     return FileResponse(folder / "capture.mp4", media_type="video/mp4")
 
 
